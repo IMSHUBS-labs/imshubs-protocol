@@ -1,122 +1,73 @@
-# IMSHUBS Architecture Specification
+# Architecture
 
 ## Overview
 
-IMSHUBS uses a modular, event-driven architecture designed for gas efficiency on L2 networks while enabling rich off-chain data storage for comprehensive reputation history.
+IMSHUBS is three small contracts and an integration surface. Reputation belongs to a user's address, escrow holds funds without a platform ever touching them, and every settled deal feeds the shared reputation registry.
 
-## Core Contracts
+```
+ Platform (approved) ---- createEscrow ----> Escrow ---- recordOutcome ----> Reputation
+                                               ^                                  ^
+ Buyer ---- fundEscrow / release / dispute ----+          Any platform ---- reads score
+ Seller ---- claim / dispute ------------------+
+```
 
-### 1. Profile Contract
-Manages sovereign user identity with censorship-resistant data storage.
+## Contracts
 
-**Storage Model:**
-- On-chain: Minimal mapping (address → profileURI)
-- Off-chain: Profile data stored on IPFS/Arweave
+### Profile
 
-**Key Functions:**
-- `createProfile(string memory _username, string memory _profileURI)`
-- `getProfile(address _user) returns (string memory)`
-- `updateProfile(string memory _newProfileURI)`
+One profile per address. Stores a unique username (3 to 32 bytes) and a profile URI pointing to off-chain data (IPFS or Arweave).
 
-### 2. Reputation Contract
-Handles portable reputation with explicit V2 expansion design.
+- `createProfile(username, profileURI)`
+- `updateProfile(newProfileURI)`
+- `getProfile(user)`, `hasProfile(user)`, `ownerOfUsername(username)`
 
-**Storage Strategy:**
-- On-chain: uint256 reputation score (gas-optimized)
-- Off-chain (V2): Full transaction history on Arweave via `contextHash`
+### Reputation
 
-**V2-Ready Event Structure:**
-```solidity
-event ReputationUpdated(
-    address indexed user,
-    int256 delta,
-    bytes32 contextHash,  // IPFS/Arweave hash of transaction context
-    uint256 timestamp,
-    address indexed initiatedBy
-);
-Key Functions:
+Stores, per user:
 
-getReputation(address _user) public view returns (uint256)
+- a portable score across all platforms,
+- a score earned on each platform,
+- a count of recorded outcomes.
 
-_updateReputation(address _user, int256 _delta, bytes32 _contextHash) internal
+Scores never go below zero.
 
-getReputationHistory(address _user) public view returns (bytes32[] memory) (V2)
+Access control:
 
-3. Escrow Contract
-Implements non-custodial, trust-minimized escrow with dispute resolution.
+- The owner (two-step transfer) approves and removes platforms and authorises reporters.
+- Only an authorised reporter, normally the Escrow contract, can call `recordOutcome`.
+- A write is accepted only for an approved platform.
 
-States:
+Every write emits `ReputationUpdated(user, platform, delta, contextHash, newScore)`. The `contextHash` is the hash of the deal terms. A future indexer can use it to attach richer off-chain history without extra gas on-chain.
 
-Created - Initial state
+### Escrow
 
-Funded - Buyer has deposited funds
+Native ETH escrow. States: `Created`, `Funded`, `Completed`, `Disputed`, `Resolved`, `Cancelled`.
 
-Completed - Successful transaction
+| Function | Who | Effect |
+| --- | --- | --- |
+| `createEscrow` | approved platform | Opens a deal for a buyer and seller. |
+| `fundEscrow` | buyer | Deposits the exact amount and starts the release clock. |
+| `cancel` | buyer or platform | Cancels an unfunded deal. |
+| `release` | buyer | Pays the seller. Both sides gain reputation. |
+| `claimAfterDeadline` | seller | Collects if the buyer neither released nor disputed in time. |
+| `raiseDispute` | buyer (before the deadline) or seller | Moves the deal to `Disputed`. |
+| `resolveDispute` | the deal's platform | Pays the winner. Winner gains, loser loses reputation. |
+| `claimExpiredDispute` | buyer or seller | If the platform never resolves, splits funds evenly. No reputation change. |
+| `withdraw` | any address | Collects payouts that could not be pushed. |
 
-Disputed - In resolution
+Reputation changes: +10 each for a completed deal, +5 for winning a dispute, -20 for losing one.
 
-Resolved - Final outcome determined
+## Trust assumptions
 
-Key Functions:
+- The registry owner chooses which platforms are approved.
+- The platform that opens a deal also resolves its disputes. Users who do not trust a platform's judgement can see the platform's name on every reputation record and weigh it accordingly.
+- A failure in the reputation registry never blocks a payout. If recording reputation fails, the funds still move.
+- The contracts are unaudited.
 
-createEscrow(address _counterparty, uint256 _amount, bytes32 _termsHash)
+## Planned
 
-fundEscrow(uint256 _escrowId) payable
-
-release(uint256 _escrowId)
-
-raiseDispute(uint256 _escrowId, string memory _reason)
-
-resolveDispute(uint256 _escrowId, address _winner)
-
-Gas Optimization Features
-Minimal Storage: Only essential data on-chain
-
-Event-Driven Logging: Expensive data emitted as events for off-chain processing
-
-Batch Operations: Where applicable
-
-L2 Native Design: Optimized for Polygon/Arweave/Arbitrum fee structures
-
-V2 Integration Pathway
-Arweave Indexer Service
-A dedicated service will:
-
-Listen for ReputationUpdated events
-
-Fetch context data using contextHash
-
-Structure into readable reputation entries
-
-Upload to Arweave for permanent storage
-
-Maintain queryable index for dApps
-
-Context Data Structure
-json
-{
-  "transactionId": "0x...",
-  "dApp": "MarketplaceX",
-  "action": "successful_escrow",
-  "amount": "1.5 ETH",
-  "counterparty": "0x...",
-  "timestamp": 1234567890,
-  "outcome": "completed"
-}
-Security Considerations
-Time-locked dispute periods
-
-Multi-sig governance for parameter updates
-
-Gradual reputation decay for inactivity
-
-Sybil resistance through stake requirements (future)
-
-Deployment Strategy
-Testnet: Full functionality with mock tokens
-
-Mainnet L2: Production deployment on Polygon/Arbitrum
-
-Cross-Chain: LayerZero/CCIP integration for multi-chain reputation
-
-This architecture is designed to evolve. Join our Discord to contribute to its development.
+- Token (ERC-20) escrow.
+- Off-chain reputation history (Arweave) built from `contextHash`.
+- Decay of old scores for inactive users.
+- Stake or other protections against fake accounts.
+- Multi-chain reputation.

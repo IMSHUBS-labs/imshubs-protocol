@@ -1,119 +1,70 @@
 # IMSHUBS Protocol
 
-![Status](https://img.shields.io/badge/Status-Orange_DAO_Applied-blue)
-![Version](https://img.shields.io/badge/Version-Architecture_%2B_Prototype-green)
-![License](https://img.shields.io/badge/License-MIT-yellow)
+A shared layer for trust in online commerce: portable reputation, non-custodial escrow, and a simple way for any platform to plug both in.
 
-*🚀 Applied to Orange DAO Fellowship (Winter 2026)*
+Today, reputation is stuck inside each platform. A merchant or supplier who spent years earning a good track record starts again at zero on the next platform, and the history stays in a company's database instead of belonging to the person who earned it. IMSHUBS is not a marketplace. It is open source infrastructure that marketplaces and existing businesses can build on, so that trust moves with the user.
 
-A decentralized, non-custodial protocol for sovereign commerce. IMSHUBS provides the foundational smart contracts for escrow, reputation, and identity, enabling anyone to build trustless, peer-to-peer marketplaces.
+## How it works
 
+Three contracts, kept small on purpose.
 
-## 🎯 Vision: Two-Phase Trust Infrastructure
+| Contract | What it does |
+| --- | --- |
+| `Reputation` | Holds a portable score per user address, plus the score earned on each platform. Only platforms approved by the registry owner can have reputation recorded against them. |
+| `Escrow` | Holds funds for a deal between a buyer and a seller. The platform that opens the deal never holds the money. Every settled deal feeds the `Reputation` registry. |
+| `Profile` | Minimal user-owned identity: a unique username and a pointer to off-chain profile data. |
 
-### Phase 1: The On-Chain Foundation (MVP)
-- **Gas-Optimized Portable Reputation** - User-owned reputation scores that travel across all dApps
-- **Non-Custodial Escrow** - Secure, trustless payment handling with automated dispute resolution
-- **Sovereign Identity** - User-controlled profiles with censorship-resistant data storage
+The flow for one deal:
 
-### Phase 2: The Sovereign Reputation Graph (Our Moat)
-- **Arweave-Powered History** - Rich, verifiable transaction logs stored permanently off-chain
-- **Context-Aware Trust** - Understand *why* a user is trustworthy, not just their score
-- **Zero Additional Gas Cost** - Event-driven architecture for rich data without user burden
+1. An approved platform opens a deal: `createEscrow(buyer, seller, amount, termsHash, releaseWindow)`.
+2. The buyer funds it. Funds are held by the contract.
+3. The buyer releases the funds when satisfied. Both sides gain reputation.
+4. If something goes wrong, either side raises a dispute and the platform resolves it. The winner gains reputation and the loser loses some.
+5. If the buyer goes quiet, the seller can claim after the release deadline. If the platform never resolves a dispute, the funds are split evenly after the resolution window.
 
-## 🚧 Current Status: Active Development
-**Latest Update:** Architecture refinement with hybrid on-chain/off-chain design
-**GitHub Activity:** 100+ commits with 80%+ test coverage on core modules
-**Live Prototype:** [imshubs.vercel.app](https://imshubs.vercel.app)
-**Next Milestone:** Testnet deployment pending team formation
+Because reputation is stored against the user's address, a second platform that has never seen this user can read their score before deciding how much to trust them. See [docs/integration.md](docs/integration.md).
 
-## 🏗️ Core Architecture
+## Try it
 
-### Smart Contracts
-- **`Profile.sol`** - User identity and sovereign profile management
-- **`Reputation.sol`** - Portable reputation with V2 event hooks for Arweave integration
-- **`Escrow.sol`** - Non-custodial escrow with trust-minimized dispute resolution
+```bash
+npm install
+npm test            # run the test suite
+npm run coverage    # coverage report
+npm run demo        # local demo: a deal on one platform, reputation read from another
+```
 
-### Hybrid Design Pattern
-[User] → [dApp/Marketplace] → [IMSHUBS Contracts] --(Emits Event)--> [Arweave Indexer]
-| | |
-V1: Cheap & Fast V1: Secure & Portable V2: Rich & Verifiable
+The demo shows a supplier completing a deal on a supplier marketplace, then a separate trade network reading the supplier's portable score without ever having traded with them.
 
-**V2 Ready:** Contracts emit `contextHash` events designed for seamless Arweave integration, enabling detailed transaction history without increasing gas costs.
+## Status
 
-## 🛠️ For Developers
+This is an early MVP.
 
-### Getting Started
-This repository contains:
-- Core smart contract interfaces and specifications
-- Comprehensive architecture documentation
-- Test suites with 80%+ coverage
-- Reference implementation patterns
+- Contracts, tests and a local demo are in this repository.
+- Test coverage at the time of writing: 100% of lines and about 93% of branches across the contracts.
+- Not yet deployed to a public testnet.
+- **Not audited.** Do not use with real funds.
 
-### Integration
-1. Review our [Architecture Documentation](/docs/architecture.md)
-2. Explore the contract interfaces
-3. Join our [Discord](https://discord.gg/UQkSV7xhTT) for technical discussions
-4. Check open issues for contribution opportunities
+## Roadmap
 
-### Tech Stack
-- **Smart Contracts:** Solidity (0.8.x+), Hardhat/Foundry
-- **Frontend:** React/TypeScript, ethers.js/wagmi
-- **Storage:** IPFS/Arweave for censorship-resistant data
-- **Testing:** 80%+ coverage, security-first development
+1. Testnet deployment and published contract addresses.
+2. A small integration kit so a platform can connect in a few calls.
+3. Richer reputation history stored off-chain (Arweave) and indexed from the `contextHash` carried in `ReputationUpdated` events.
+4. Independent security review before any mainnet deployment.
+5. Wider ways for platforms to be approved, beyond an owner-managed list.
 
-## 📚 Resources
+## Design notes and limits
 
-- **Website & Demo:** [imshubs.vercel.app](https://imshubs.vercel.app)
-- **Litepaper v2.0:** [Read our updated vision](Link to your Google Doc or PDF)
-- **Discord Community:** [Join the Discussion](https://discord.gg/UQkSV7xhTT)
-- **Twitter:** [Follow for announcements](your-twitter-link)
+- The registry owner decides which platforms are approved. This keeps early reputation hard to fake, and it is a deliberate trade-off that can be relaxed later.
+- Disputes are resolved by the platform that opened the deal. A time-based fallback stops funds from being locked if the platform disappears.
+- Payouts that a recipient refuses to accept are held for later withdrawal, so a hostile contract cannot block a deal from settling.
+- Escrow currently holds native ETH. Token support is planned.
 
-## 👥 Contributing
+More detail in [docs/architecture.md](docs/architecture.md).
 
-We're building in public and welcome contributors at all levels:
+## Contributing
 
-### For Solidity Developers
-We're actively recruiting a **Lead Solidity Developer** to join our core team. If you're passionate about decentralized commerce, portable reputation systems, and architecting from the ground up, reach out on Discord!
+Issues, questions and pull requests are welcome. Join the conversation on [Discord](https://discord.gg/UQkSV7xhTT).
 
-### For All Contributors
-- Review and comment on architecture decisions
-- Test our prototype and provide feedback
-- Help improve documentation
-- Share with builders who care about Web3 commerce
+## License
 
-### Current Focus Areas
-1. Finalizing smart contract architecture
-2. Building our core development team
-3. Preparing for testnet deployment
-4. Growing our builder community
-
-## 🎯 Roadmap
-
-**PHASE 1 – Core team formation & architecture finalization**
-- Testnet MVP with reputation and escrow functionality
-
-**PHASE 2 – Mainnet launch on L2 with security audits**
-- First marketplace integrations  
-- Begin Arweave integration (Phase 2)  
-- Reputation system live with early users
-
-**PHASE 3 – Cross-chain expansion and ecosystem growth**
-- Arweave-powered reputation graph (V2)  
-- DAO governance implementation  
-- Token economics and distribution
-
-**PHASE 4 – Scale & Expansion**
-- Multi-chain deployment  
-- Advanced dispute resolution systems  
-- Enterprise-grade features  
-- Full decentralization transition
-
-
-## 📄 License
-
-MIT License - See [LICENSE](LICENSE) for details.
-
----
-
-**Building the trust layer for the decentralized economy. Join us.**
+MIT. See [LICENSE](LICENSE).
