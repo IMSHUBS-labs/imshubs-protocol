@@ -7,6 +7,8 @@
     "test": "hardhat test",
     "coverage": "hardhat coverage",
     "demo": "hardhat run scripts/demo.ts",
+    "ens:set": "ts-node scripts/ens/set-records.ts",
+    "ens:lookup": "ts-node scripts/ens/lookup.ts",
     "agents": "hardhat run scripts/agents/run.ts",
     "agents:sepolia": "hardhat run scripts/agents/run.ts --network sepolia",
     "deploy:sepolia": "hardhat run scripts/deploy.ts --network sepolia",
@@ -23,6 +25,7 @@
     "typescript": "~5.5"
   },
   "dependencies": {
-    "@openzeppelin/contracts": "^5.6.1"
+    "@openzeppelin/contracts": "^5.6.1",
+    "viem": "^2.58.8"
   }
 }

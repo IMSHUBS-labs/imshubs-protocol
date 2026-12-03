@@ -70,6 +70,12 @@ export async function runAgents(): Promise<AgentRunResult> {
   const scoreAfterDispute: bigint = await reputation.getReputation(seller.address);
   console.log(`Deal ${disputedId} disputed and resolved for the buyer. Seller portable score: ${scoreAfterDispute}`);
 
+  if (live) {
+    const out = path.join(__dirname, "..", "..", "deployments", `${network.name}-agents.json`);
+    fs.writeFileSync(out, JSON.stringify({ buyer: buyer.address, seller: seller.address }, null, 2) + "\n");
+    console.log(`Agent addresses saved to deployments/${network.name}-agents.json`);
+  }
+
   return { buyer: buyer.address, seller: seller.address, scoreAfterDeal, scoreAfterDispute };
 }
 

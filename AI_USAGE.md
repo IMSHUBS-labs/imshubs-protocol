@@ -14,7 +14,8 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 | `test/Agents.test.ts` | Drafted the test for the agent flow |
 | `hardhat.config.ts`, `package.json`, `.env.example` | Drafted the Sepolia network entry and script names |
 | `HACKATHON.md`, `AI_USAGE.md` | Drafted the before and after record |
-| ENS scripts and the demo page (when added) | Will be listed here as they are committed |
+| `scripts/ens/common.ts`, `scripts/ens/set-records.ts`, `scripts/ens/lookup.ts` | Drafted the ENS record writer and the lookup script |
+| `docs/demo/index.html` | Drafted the lookup demo page |
 
 ## What the project owner did
 
