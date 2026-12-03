@@ -15,6 +15,11 @@ const config: HardhatUserConfig = {
     },
   },
   networks: {
+    sepolia: {
+      url: process.env.SEPOLIA_RPC_URL || "",
+      chainId: 11155111,
+      accounts,
+    },
     arbitrumSepolia: {
       url: process.env.ARBITRUM_SEPOLIA_RPC_URL || "",
       accounts,

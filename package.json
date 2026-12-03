@@ -7,6 +7,7 @@
     "test": "hardhat test",
     "coverage": "hardhat coverage",
     "demo": "hardhat run scripts/demo.ts",
+    "deploy:sepolia": "hardhat run scripts/deploy.ts --network sepolia",
     "deploy:arbitrum-sepolia": "hardhat run scripts/deploy.ts --network arbitrumSepolia",
     "deploy:base-sepolia": "hardhat run scripts/deploy.ts --network baseSepolia"
   },
