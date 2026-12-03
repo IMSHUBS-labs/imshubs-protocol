@@ -18,7 +18,9 @@ Everything below was committed after the tag. See `git log v0.1-baseline..HEAD`.
 | Area | What was added | Status |
 | --- | --- | --- |
 | Network | Ethereum Sepolia config and deploy script | Done |
-| Agents | Buyer and seller agent scripts that settle deals through Escrow | Planned |
+| Agents | Buyer and seller agent scripts that settle deals through Escrow, with a test | Done locally, Sepolia run pending |
 | ENS | Agent subnames with the reputation score in text records | Planned |
 | Lookup | Resolve an ENS name, read the on-chain reputation | Planned |
 | Demo | A small page that shows the full loop | Planned |
+
+AI assistance is documented in [AI_USAGE.md](AI_USAGE.md).

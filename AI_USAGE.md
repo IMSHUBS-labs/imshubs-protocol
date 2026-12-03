@@ -1,0 +1,29 @@
+# AI usage
+
+This file records where AI tools were used during the Agentic Markets hackathon (December 2026), as the event rules require.
+
+**Tool:** Claude (Anthropic), used as a coding and documentation assistant.
+
+**Scope:** only work added after the `v0.1-baseline` tag. The baseline contracts, tests and docs are unchanged by this hackathon work.
+
+## Files and parts assisted by AI
+
+| File or area | What the AI did |
+| --- | --- |
+| `scripts/agents/run.ts` | Drafted the buyer and seller agent flow |
+| `test/Agents.test.ts` | Drafted the test for the agent flow |
+| `hardhat.config.ts`, `package.json`, `.env.example` | Drafted the Sepolia network entry and script names |
+| `HACKATHON.md`, `AI_USAGE.md` | Drafted the before and after record |
+| ENS scripts and the demo page (when added) | Will be listed here as they are committed |
+
+## What the project owner did
+
+- Chose the scope, the tracks and the partner prize target
+- Reviews each change before it is kept
+- Creates and funds the test wallet, holds the keys, and runs every deployment from his own machine
+- Registers the ENS name and signs every ENS transaction
+- Records the demo video in his own voice
+
+## Prompts and planning
+
+No spec-driven framework is used. Planning notes are kept in a separate document and can be shared on request.
