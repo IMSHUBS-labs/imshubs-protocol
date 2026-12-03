@@ -40,9 +40,11 @@ The demo shows a supplier completing a deal on a supplier marketplace, then a se
 This is an early MVP.
 
 - Contracts, tests and a local demo are in this repository.
-- Test coverage at the time of writing: 100% of lines and about 93% of branches across the contracts.
+- Test coverage: 100% of lines across the contracts.
 - Not yet deployed to a public testnet.
 - **Not audited.** Do not use with real funds.
+
+**Agentic Markets (ETHGlobal, December 2026):** the tag `v0.1-baseline` marks the state of this repository before the hackathon. Work after that tag adds agent support, ENS names and a testnet deployment.
 
 ## Roadmap
 
