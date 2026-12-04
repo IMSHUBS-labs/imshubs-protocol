@@ -21,7 +21,7 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 | `worker/` (platform server and its tests) | Drafted the Cloudflare Worker and its end-to-end tests |
 | `scripts/seed.ts`, `scripts/approve-platform.ts`, `scripts/write-config.ts`, `docs/deploy-app.md` | Drafted setup and seeding scripts and the deployment guide |
 | `scripts/build-vendor.mjs`, `app/vendor-src/`, `app/vendor/walletconnect.js` | Drafted the QR wallet connection bundle (the bundle itself is third-party WalletConnect code) |
-| `app/` name search, error messages, cost panel, interface styling, "Build on it" tab | Drafted these additions to the front end |
+| `app/` name search, error messages, interface redesign, confirmation and progress dialogs, wallet menu with disconnect, reputation history, Developers page | Drafted these additions to the front end |
 | `README.md` (live demo, judge guide, costs, layer section, limits), `docs/integration.md` (read and report paths), `docs/evidence.md` | Drafted the documentation added after the baseline |
 | `test/Escrow.test.ts` (two tests for a second reporter) | Drafted the tests showing a non-escrow reporter adding to the same score |
 
