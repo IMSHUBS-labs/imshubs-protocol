@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Imshubs: portable reputation and non-custodial escrow</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Imshubs</strong><span>Sepolia testnet</span></div>
+  <button id="connect">Connect wallet</button>
+</header>
+<main>
+  <p class="lead">Your name is your reputation. Every deal is locked in escrow by a contract, signed from your own wallet, and the score follows your <code>.imshubs.eth</code> name to any platform.</p>
+  <div id="banner" class="banner" hidden></div>
+  <nav>
+    <button data-tab="discover" class="on">Discover</button>
+    <button data-tab="account">My account</button>
+    <button data-tab="deals">Deals</button>
+  </nav>
+
+  <section id="discover">
+    <form id="search"><input id="q" placeholder="Search an ENS name, e.g. tunde.imshubs.eth" autocomplete="off"><button>Look up</button></form>
+    <div id="card"></div>
+    <h3>Members</h3>
+    <div id="directory" class="grid"></div>
+  </section>
+
+  <section id="account" hidden>
+    <div id="acct-state"></div>
+    <form id="signup" hidden>
+      <h3>1. Create your profile</h3>
+      <p class="hint">Pick a username (3 to 32 letters, digits or hyphens). You sign this transaction in your wallet.</p>
+      <input id="username" placeholder="username" autocomplete="off"><button>Create profile</button>
+    </form>
+    <div id="claim" hidden>
+      <h3>2. Claim your ENS name</h3>
+      <p class="hint">You sign a message to prove the wallet is yours. The name is issued by Imshubs and points to your wallet. It never gives anyone control of your funds.</p>
+      <button id="claim-btn">Claim name</button>
+    </div>
+  </section>
+
+  <section id="deals" hidden>
+    <form id="newdeal">
+      <h3>New deal (you are the buyer)</h3>
+      <input id="d-seller" placeholder="Seller: ENS name or 0x address" autocomplete="off">
+      <input id="d-item" placeholder="What is being delivered, e.g. market report">
+      <div class="row"><input id="d-qty" type="number" min="1" placeholder="Quantity"><input id="d-days" type="number" min="1" placeholder="Max days"><input id="d-amt" type="number" step="0.001" min="0.001" max="0.01" placeholder="ETH (max 0.01)"></div>
+      <button>Open deal</button>
+    </form>
+    <h3>Your deals</h3>
+    <div id="deal-list"></div>
+  </section>
+
+  <p id="status" class="status"></p>
+  <footer>Test network only. The server opens deals and settles disputes but can never move funds. <a id="repo" href="https://github.com/IMSHUBS-labs/imshubs-protocol">Source</a></footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

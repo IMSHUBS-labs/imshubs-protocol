@@ -1,0 +1,10 @@
+{
+  "chainId": 11155111,
+  "rpc": "https://ethereum-sepolia-rpc.publicnode.com",
+  "workerUrl": "",
+  "ensParent": "imshubs.eth",
+  "profile": "",
+  "reputation": "",
+  "escrow": "",
+  "seeds": []
+}
