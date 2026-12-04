@@ -14,7 +14,7 @@
 </header>
 <main>
   <h1 class="hero">Your name is your reputation.</h1>
-  <p class="lead">Every deal is locked in escrow by a contract, signed from your own wallet, and the score follows your <code>.imshubs.eth</code> name to any platform.</p>
+  <p class="lead">A profile and a reputation that belong to you, readable by any platform. Deals here are locked in non-custodial escrow and signed from your own wallet, and every outcome follows your <code>.imshubs.eth</code> name.</p>
   <details class="costs">
     <summary>What does this cost?</summary>
     <ul>
@@ -31,6 +31,7 @@
     <button data-tab="discover" class="on">Discover</button>
     <button data-tab="account">My account</button>
     <button data-tab="deals">Deals</button>
+    <button data-tab="build">Build on it</button>
   </nav>
 
   <section id="discover">
@@ -65,6 +66,27 @@
     </form>
     <h3>Your deals</h3>
     <div id="deal-list"></div>
+  </section>
+
+  <section id="build" hidden>
+    <div class="panel">
+      <h3>One trust layer, any business</h3>
+      <p class="hint">Imshubs is not a marketplace. The profile and the reputation score are a shared layer that any business can read or report into. The escrow in this demo is the first reporter: when a deal settles, it records the outcome by itself.</p>
+      <div class="paths">
+        <div><span class="chip">Read</span><p>Look up anyone's score before you trust them. Open to everyone, no approval.</p></div>
+        <div><span class="chip">Report</span><p>Record outcomes from your own system, such as a paid invoice, a completed tenancy or a delivered job. Needs an approved reporter.</p></div>
+        <div><span class="chip">Escrow</span><p>Use the non-custodial escrow, which reports outcomes for you. This is what the Deals tab runs.</p></div>
+      </div>
+      <p class="hint">Who could plug in: payments providers, rental and real estate platforms, freelance and trade platforms, marketplaces. These are examples of what the design allows. No outside company has integrated yet.</p>
+    </div>
+    <div class="panel">
+      <h3>Read a score in three calls</h3>
+<pre><code>const who = await client.getEnsText({ name: "tunde.imshubs.eth", key: "imshubs.address" });
+const score = await client.readContract({ address: REPUTATION, abi, functionName: "getReputation", args: [who] });
+const outcomes = await client.readContract({ address: REPUTATION, abi, functionName: "getOutcomeCount", args: [who] });</code></pre>
+      <dl id="contracts"></dl>
+      <div class="actions"><a class="btnlink" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/integration.md" target="_blank" rel="noopener">Integration guide</a><a class="btnlink alt" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/evidence.md" target="_blank" rel="noopener">Evidence and tests</a></div>
+    </div>
   </section>
 
   <p id="status" class="status"></p>

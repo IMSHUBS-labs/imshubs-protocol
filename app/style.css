@@ -63,3 +63,14 @@ a { color:var(--accent); }
   #search { flex-direction:column; align-items:stretch; }
   .trust .top .score { font-size:2.6rem; }
 }
+
+pre { background:#1c1738; color:#ece8ff; padding:.9rem 1rem; border-radius:10px; overflow-x:auto; font-size:.8rem; line-height:1.5; }
+pre code { background:none; color:inherit; padding:0; }
+.paths { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:.7rem; margin:.8rem 0; }
+.paths > div { border:1px solid var(--line); border-radius:12px; padding:.8rem; background:#fbfaff; }
+.paths p { margin:.4rem 0 0; font-size:.9rem; color:var(--mute); }
+.btnlink { display:inline-block; padding:.55rem 1rem; border-radius:10px; background:linear-gradient(135deg,var(--accent),#8266f0); color:#fff; font-weight:600; text-decoration:none; }
+.btnlink.alt { background:#fff; color:var(--accent); border:1px solid var(--line); }
+
+.panel h3:first-child { margin-top:0; }
+@media (max-width:560px) { nav { gap:.1rem; } nav button { padding:.5rem .6rem; font-size:.9rem; } }

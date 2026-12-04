@@ -332,11 +332,19 @@ async function renderDeals() {
 // ---------- tabs ----------
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => {
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
-  ["discover", "account", "deals"].forEach((t) => ($(t).hidden = t !== b.dataset.tab));
+  ["discover", "account", "deals", "build"].forEach((t) => ($(t).hidden = t !== b.dataset.tab));
 }));
 
 renderDirectory();
+renderContracts();
 renderAccount();
 renderDeals();
 const q = new URLSearchParams(location.search).get("name");
 if (q) { $("q").value = q; $("search").requestSubmit(); }
+
+function renderContracts() {
+  const link = (a) => `<a href="https://sepolia.etherscan.io/address/${esc(a)}" target="_blank" rel="noopener">${esc(a)}</a>`;
+  $("contracts").innerHTML = `<dt>Network</dt><dd>Sepolia (${esc(cfg.chainId)})</dd>
+    <dt>Reputation</dt><dd>${link(cfg.reputation)}</dd><dt>Profile</dt><dd>${link(cfg.profile)}</dd>
+    <dt>Escrow</dt><dd>${link(cfg.escrow)}</dd><dt>ENS parent</dt><dd>${esc(cfg.ensParent)}</dd>`;
+}
