@@ -29,58 +29,91 @@ def handle(method, params):
 
 MOCK = """
 window.__calls = (m, p) => window.__rpc(m, JSON.stringify(p));
+try { localStorage.clear(); } catch (e) {}
 window.ethereum = { request: async ({method, params}) => JSON.parse(await window.__rpc(method, JSON.stringify(params || []))), on(){} };
 """
 
 errors = []
+SHOTS = len(sys.argv) > 1 and sys.argv[1] == "--shots"
+
+def confirm(page, expect=None):
+    page.wait_for_selector("#modal:not([hidden]) #modal-confirm:not([hidden])")
+    page.click("#modal-confirm")
+    page.wait_for_selector("#m-result:not(:empty)", timeout=60000)
+    result = page.inner_text("#m-result")
+    if "err" in (page.get_attribute("#m-result", "class") or ""): raise Exception("action failed: " + result)
+    page.click("#m-cancel")
+    return result
+
+def connect_as(page, who, prefix):
+    current["account"] = who
+    page.reload(); page.click("#connect")
+    page.wait_for_function(f"document.getElementById('connect').textContent.includes('{prefix}')")
+
 with sync_playwright() as p:
     b = p.chromium.launch()
-    page = b.new_page()
+    page = b.new_page(viewport={"width":1280,"height":900}, device_scale_factor=2 if SHOTS else 1)
+    shot = lambda n: SHOTS and page.screenshot(path=f"/tmp/shots/{n}.png", full_page=True)
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.expose_function("__rpc", lambda m, ps: json.dumps(handle(m, json.loads(ps))))
     page.add_init_script(MOCK)
-    page.goto("http://localhost:8788/")
+    page.goto("http://localhost:8788/"); page.wait_for_timeout(800); shot("01-home")
     page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('...')")
     print("connected")
 
-    page.click("nav button[data-tab=account]")
-    page.fill("#username", "amaka"); page.click("#signup button"); page.wait_for_selector("#acct-state .card", timeout=30000)
-    print("profile created:", page.inner_text("#acct-state").replace("\n", " "))
+    page.click("nav [data-tab=account]"); page.wait_for_selector("#signup:not([hidden])"); shot("02-account-signup")
+    page.fill("#username", "amaka"); page.click("#signup button")
+    page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("03-confirm-create-profile")
+    print("profile:", confirm(page).split(".")[0])
+    page.wait_for_selector("#acct-state .card"); page.wait_for_timeout(400); shot("04-account-created")
 
-    current["account"] = SELLER
-    page.reload(); page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('0x3C44') ")
-    page.click("nav button[data-tab=account]")
-    page.fill("#username", "tunde"); page.click("#signup button"); page.wait_for_selector("#acct-state .card", timeout=30000)
+    connect_as(page, SELLER, "0x3C44")
+    page.click("nav [data-tab=account]"); page.wait_for_selector("#signup:not([hidden])")
+    page.fill("#username", "tunde"); page.click("#signup button"); confirm(page)
     print("seller profile created")
 
-    current["account"] = BUYER
-    page.reload(); page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('0x7099')")
-    page.click("nav button[data-tab=deals]")
+    connect_as(page, BUYER, "0x7099")
+    page.click("nav [data-tab=deals]")
     page.fill("#d-seller", SELLER); page.fill("#d-item", "market report"); page.fill("#d-qty", "4"); page.fill("#d-days", "7"); page.fill("#d-amt", "0.005")
-    page.click("#newdeal button"); page.wait_for_selector("#deal-list .card", timeout=40000)
-    print("deal opened:", page.inner_text("#deal-list .card").split("\n")[0])
-    page.click("text=Fund 0.005 ETH into escrow"); page.wait_for_selector("text=Funded", timeout=40000)
-    print("funded")
+    page.click("#newdeal button"); page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("05-confirm-open-deal")
+    print("deal:", confirm(page).split(".")[0])
+    page.wait_for_selector("text=Fund 0.005 ETH into escrow"); page.click("text=Fund 0.005 ETH into escrow")
+    page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("06-confirm-fund")
+    confirm(page); page.wait_for_selector("#deal-list .tag.Funded"); print("funded")
 
-    current["account"] = SELLER
-    page.reload(); page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('0x3C44')")
-    page.click("nav button[data-tab=deals]"); page.wait_for_selector("text=Submit delivery")
-    inputs = page.locator("#deal-list .card input")
-    inputs.nth(1).fill("4"); inputs.nth(2).fill("5"); page.click("text=Submit delivery"); page.wait_for_selector("text=Delivery submitted")
+    connect_as(page, SELLER, "0x3C44")
+    page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Submit delivery")
+    inputs = page.locator("#deal-list .deliver input")
+    inputs.nth(1).fill("4"); inputs.nth(2).fill("5"); page.click("text=Submit delivery"); confirm(page)
     print("delivery submitted")
 
-    current["account"] = BUYER
-    page.reload(); page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('0x7099')")
-    page.click("nav button[data-tab=deals]"); page.wait_for_selector("text=Agent says")
-    print("agent says:", page.locator("dd:has-text('delivery matches')").first.inner_text())
-    page.click("text=Release funds"); page.wait_for_selector("text=Completed", timeout=40000)
+    connect_as(page, BUYER, "0x7099")
+    page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Agent says"); page.wait_for_timeout(400); shot("07-deal-agent-check")
+    print("agent says:", page.locator(".agent dd").first.inner_text())
+    page.click("text=Release funds"); page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("08-confirm-release")
+    confirm(page); page.wait_for_selector("#deal-list .tag.Completed", timeout=40000); page.wait_for_timeout(400); shot("09-deal-completed")
     print("released, deal Completed")
 
-    page.click("nav button[data-tab=discover]"); page.fill("#q", SELLER); page.click("#search button")
-    page.wait_for_selector("#card .score"); print("seller card score:", page.inner_text("#card .score"))
+    page.click("#connect"); page.wait_for_selector("#wallet-menu:not([hidden])"); shot("10-wallet-menu")
+    page.click("#wm-disconnect"); page.wait_for_function("document.getElementById('connect').textContent === 'Connect wallet'")
+    print("disconnected")
+
+    page.click("nav [data-tab=discover]"); page.fill("#q", SELLER); page.click("#search button")
+    page.wait_for_selector("#card .timeline li", timeout=30000)
+    page.wait_for_timeout(500)
+    print("seller score:", page.inner_text("#card .bigscore .score"), "| history:", page.inner_text("#card .timeline li").replace("\n", " "))
+    shot("11-profile-with-history")
+    page.click("nav [data-tab=build]"); page.wait_for_timeout(400); shot("12-developers")
+    page.click("nav [data-tab=discover]")
     page.fill("#q", "nobodyhasthisname"); page.click("#search button")
     page.wait_for_selector("text=No member name contains"); print("partial search with no match is explained")
+    if SHOTS:
+        m = b.new_page(viewport={"width":390,"height":844}, device_scale_factor=2)
+        m.add_init_script(MOCK)
+        m.goto("http://localhost:8788/"); m.wait_for_timeout(800); m.screenshot(path="/tmp/shots/13-mobile-home.png", full_page=True)
+        m.fill("#q", SELLER); m.click("#search button"); m.wait_for_selector("#card .timeline li"); m.wait_for_timeout(400)
+        m.locator("#card").screenshot(path="/tmp/shots/14-mobile-profile.png")
     b.close()
 
 print("console errors:", [e for e in errors if "favicon" not in e])
