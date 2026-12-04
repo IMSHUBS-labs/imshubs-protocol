@@ -31,3 +31,5 @@ footer { margin-top:2rem; font-size:.85rem; color:var(--mute); }
 
 .logo { height:1.6rem; width:auto; vertical-align:middle; margin-right:.5rem; }
 .brand { display:flex; align-items:center; }
+
+.costs { margin:.6rem 0 1rem; font-size:.9rem; } .costs summary { cursor:pointer; font-weight:600; } .costs ul { margin:.5rem 0 0 1.1rem; padding:0; } .costs li { margin:.3rem 0; }

@@ -14,6 +14,16 @@
 </header>
 <main>
   <p class="lead">Your name is your reputation. Every deal is locked in escrow by a contract, signed from your own wallet, and the score follows your <code>.imshubs.eth</code> name to any platform.</p>
+  <details class="costs">
+    <summary>What does this cost?</summary>
+    <ul>
+      <li><b>Imshubs charges no fee.</b> The contracts take no cut from deals or sign-ups.</li>
+      <li><b>You pay network fees (gas)</b> for transactions you send from your wallet: creating a profile, funding a deal, releasing or disputing, and withdrawing. On this test network that is free test ETH. On a real network it would be a small amount of real ETH, paid to the network and not to Imshubs.</li>
+      <li><b>You pay nothing for</b> claiming your name, opening a deal, or submitting a delivery. You only sign a message. The Imshubs server pays the network fee for those steps.</li>
+      <li><b>The deal amount</b> is held by the escrow contract, not by Imshubs, and goes to the seller or back to the buyer.</li>
+      <li>Who should pay for the steps the server covers on a real network is an open design question. It is not decided and nothing is charged for it today.</li>
+    </ul>
+  </details>
   <div id="banner" class="banner" hidden></div>
   <p class="hint"><a href="#" id="qr-connect" hidden>No browser wallet? Connect a phone wallet by QR code</a></p>
   <nav>
@@ -33,12 +43,12 @@
     <div id="acct-state"></div>
     <form id="signup" hidden>
       <h3>1. Create your profile</h3>
-      <p class="hint">Pick a username (3 to 32 letters, digits or hyphens). You sign this transaction in your wallet.</p>
+      <p class="hint">Pick a username (3 to 32 letters, digits or hyphens). You sign this transaction in your wallet. It is a blockchain transaction, so your wallet pays a small network fee (test ETH here). Imshubs charges nothing.</p>
       <input id="username" placeholder="username" autocomplete="off"><button>Create profile</button>
     </form>
     <div id="claim" hidden>
       <h3>2. Claim your ENS name</h3>
-      <p class="hint">You sign a message to prove the wallet is yours. The name is issued by Imshubs and points to your wallet. It never gives anyone control of your funds.</p>
+      <p class="hint">You sign a message to prove the wallet is yours. The name is issued by Imshubs and points to your wallet. It never gives anyone control of your funds. This step is free for you: you only sign a message, and the Imshubs server pays the network fee for writing the records.</p>
       <button id="claim-btn">Claim name</button>
     </div>
   </section>
@@ -46,6 +56,7 @@
   <section id="deals" hidden>
     <form id="newdeal">
       <h3>New deal (you are the buyer)</h3>
+      <p class="hint">Opening a deal is free for you: you only sign a message. Funding and releasing are transactions from your wallet, so you pay the network fee for those. The amount you fund is held by the contract, not by Imshubs.</p>
       <input id="d-seller" placeholder="Seller: ENS name or 0x address" autocomplete="off">
       <input id="d-item" placeholder="What is being delivered, e.g. market report">
       <div class="row"><input id="d-qty" type="number" min="1" placeholder="Quantity"><input id="d-days" type="number" min="1" placeholder="Max days"><input id="d-amt" type="number" step="0.001" min="0.001" max="0.01" placeholder="ETH (max 0.01)"></div>

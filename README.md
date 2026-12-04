@@ -58,6 +58,13 @@ You need a wallet on the Sepolia test network. Use a fresh test wallet. Never us
 
 If your wallet shows a message such as "Requested resource not available", its default Sepolia connection is struggling. In the wallet, open Settings, Networks, Sepolia and set the RPC URL to `https://ethereum-sepolia-rpc.publicnode.com`.
 
+### What it costs
+
+- Imshubs takes no fee. The contracts have no fee logic: no cut from deals, none from sign-ups.
+- Members pay network fees (gas) for transactions they send themselves: creating a profile, funding a deal, releasing or disputing, and withdrawing. On Sepolia that is free test ETH. On a real network it would be real ETH paid to the network, not to Imshubs.
+- Members pay nothing for claiming a name, opening a deal or submitting a delivery. They sign a message, and the Imshubs server pays the network fee for those steps.
+- Who should fund the steps the server covers on a real network is an open question. A fee, a paid plan or platform-paid gas are all possible, and none is decided or built. Nothing is charged today.
+
 ### What the server can and cannot do
 
 The server (a Cloudflare Worker) holds two keys. One belongs to the approved platform wallet. It opens deals and resolves disputes, and it cannot fund, release or withdraw anything on a user's behalf. The other writes ENS records for new members. Funding, release, dispute and withdrawal are always signed in the user's own wallet. Deals are limited to 0.01 test ETH.
