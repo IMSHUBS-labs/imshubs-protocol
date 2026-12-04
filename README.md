@@ -1,8 +1,14 @@
 # IMSHUBS Protocol
 
-A shared layer for trust in online commerce: portable reputation, non-custodial escrow, and a simple way for any platform to plug both in.
+**Independent Market System Hubs.** An open trust layer for commerce: a portable profile and a portable reputation that belong to the user, with non-custodial escrow as the first way to earn it.
 
-Today, reputation is stuck inside each platform. A merchant or supplier who spent years earning a good track record starts again at zero on the next platform, and the history stays in a company's database instead of belonging to the person who earned it. IMSHUBS is not a marketplace. It is open source infrastructure that marketplaces and existing businesses can build on, so that trust moves with the user.
+Today, reputation is stuck inside each platform. A merchant, supplier, freelancer or tenant who spent years earning a good record starts again at zero on the next platform, and the history stays in a company's database instead of belonging to the person who earned it. IMSHUBS is not a marketplace. It is open source infrastructure that any business can plug into, so that trust moves with the user.
+
+### The layer, and the first reporter
+
+- **The layer** is the `Reputation` contract plus the `Profile` contract, with an ENS name (`username.imshubs.eth`) as the readable identity. Any approved platform can read a score for any address, including people it has never served.
+- **A reporter** is anything allowed to write an outcome into that layer, such as "completed a deal" or "lost a dispute". `Escrow` is the first reporter: when a deal settles, it records the result by itself.
+- **Other reporters** can be added by the registry owner with `setReporter`. A payments company could report on-time payments, a rental platform could report completed tenancies, a freelance platform could report delivered jobs. These are examples of what the design allows. None of these companies has integrated today.
 
 ## How it works
 
@@ -22,7 +28,9 @@ The flow for one deal:
 4. If something goes wrong, either side raises a dispute and the platform resolves it. The winner gains reputation and the loser loses some.
 5. If the buyer goes quiet, the seller can claim after the release deadline. If the platform never resolves a dispute, the funds are split evenly after the resolution window.
 
-Because reputation is stored against the user's address, a second platform that has never seen this user can read their score before deciding how much to trust them. See [docs/integration.md](docs/integration.md).
+Because reputation is stored against the user's address, a second platform that has never seen this user can read their score before deciding how much to trust them. See [docs/integration.md](docs/integration.md) for how a platform reads scores, reports outcomes from its own system, or uses the escrow.
+
+Evidence that it works (tests, live Sepolia checks and contract links) is collected in [docs/evidence.md](docs/evidence.md).
 
 ## Try it
 

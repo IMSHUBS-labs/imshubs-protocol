@@ -1,8 +1,47 @@
 # Integrating a platform
 
-This guide is for a marketplace or trade platform that wants to offer portable reputation and escrow to its users.
+This guide is for any business that wants to use portable reputation: a payments provider, a rental or real estate platform, a freelance or trade platform, or a marketplace. There are three ways in, and you can use one or all of them.
 
-## 1. Get approved
+| Path | What you do | Needs approval |
+| --- | --- | --- |
+| Read | Look up a user's score and outcome count before you trust them | No |
+| Report | Record outcomes from your own system (paid on time, tenancy completed, job delivered) | Yes |
+| Escrow | Use the Imshubs escrow, which reports outcomes for you | Yes |
+
+## Read a score (no approval needed)
+
+Resolve the member's ENS name, then read the `Reputation` contract. On Sepolia, with viem:
+
+```ts
+const address = await client.getEnsText({ name: "tunde.imshubs.eth", key: "imshubs.address" });
+const score = await client.readContract({ address: REPUTATION, abi, functionName: "getReputation", args: [address] });
+const outcomes = await client.readContract({ address: REPUTATION, abi, functionName: "getOutcomeCount", args: [address] });
+```
+
+The name's text records also carry `imshubs.reputation-contract`, so a reader can find the contract from the name alone.
+
+## Report outcomes from your own system
+
+The registry owner approves your platform address and allows your reporter address:
+
+```solidity
+reputation.approvePlatform(platformAddress, "Your Platform Name");
+reputation.setReporter(reporterAddress, true);
+```
+
+Your reporter then records outcomes. `delta` is positive for a good outcome and negative for a bad one, and `contextHash` points at your own off-chain record:
+
+```solidity
+reputation.recordOutcome(user, platformAddress, 10, keccak256(abi.encode(yourRecordId)));
+```
+
+Scores never drop below zero. Every outcome emits `ReputationUpdated`, so anyone can audit what was reported and by which platform.
+
+## Use the escrow
+
+The rest of this guide covers the escrow path, where outcomes are reported automatically when a deal settles.
+
+## 1. Get approved for escrow
 
 Reputation is only recorded against approved platforms. The registry owner calls:
 
