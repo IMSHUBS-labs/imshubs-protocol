@@ -8,3 +8,6 @@ typechain-types/
 coverage/
 coverage.json
 .DS_Store
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars

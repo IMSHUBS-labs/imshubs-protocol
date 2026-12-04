@@ -1,0 +1,23 @@
+name = "imshubs-worker"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# Create the namespace once with: npx wrangler kv namespace create STORE
+# then paste the id it prints below.
+[[kv_namespaces]]
+binding = "STORE"
+id = "REPLACE_WITH_KV_ID"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+CHAIN_ID = "11155111"
+MAX_DEAL_WEI = "10000000000000000"   # 0.01 test ETH
+ENS_NAME = "imshubs.eth"
+
+# Secrets, set with `npx wrangler secret put NAME` (never in this file):
+#   SEPOLIA_RPC_URL, PLATFORM_KEY, ENS_KEY
+# Addresses are public; set them as plain vars:
+#   PROFILE_ADDRESS, REPUTATION_ADDRESS, ESCROW_ADDRESS
+PROFILE_ADDRESS = ""
+REPUTATION_ADDRESS = ""
+ESCROW_ADDRESS = ""
