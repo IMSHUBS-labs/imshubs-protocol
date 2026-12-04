@@ -1,0 +1,7 @@
+{
+  "network": "sepolia",
+  "deployer": "0xe419d0f80b69e09c6D6a4f55CF6f23600f8b6f29",
+  "profile": "0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067",
+  "reputation": "0x60523056074eB675eE02C204983Df84f5853bC5E",
+  "escrow": "0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b"
+}
