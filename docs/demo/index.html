@@ -22,7 +22,7 @@
 <h1>Imshubs agent lookup</h1>
 <p class="sub">Type an agent's ENS name. The page resolves it on Sepolia, reads its records, and reads the live reputation from the contract those records point to.</p>
 <form id="f">
-  <input id="name" value="seller.imshubs.eth" aria-label="ENS name" autocomplete="off">
+  <input id="name" value="tunde.imshubs.eth" aria-label="ENS name" autocomplete="off">
   <button>Look up</button>
 </form>
 <div id="out"></div>
@@ -44,14 +44,14 @@ async function lookup(name) {
   try {
     const n = normalize(name.trim());
     const get = (key) => client.getEnsText({ name: n, key });
-    const [role, agent, rep, escrow, context] = await Promise.all([
+    const [role, agent, rep, escrow, context, username] = await Promise.all([
       get("imshubs.role"), get("imshubs.address"), get("imshubs.reputation-contract"),
-      get("imshubs.escrow-contract"), get("agent-context"),
+      get("imshubs.escrow-contract"), get("agent-context"), get("imshubs.username"),
     ]);
     if (!agent || !rep) throw new Error("No Imshubs records found for " + n);
     const score = await client.readContract({ address: rep, abi, functionName: "getReputation", args: [agent] });
     out.innerHTML = `<div class="score">${esc(score)}</div><small>live portable reputation</small>
-      <dl><dt>Name</dt><dd>${esc(n)}</dd><dt>Role</dt><dd>${esc(role)}</dd>
+      <dl><dt>Name</dt><dd>${esc(n)}</dd><dt>Username</dt><dd>${esc(username)}</dd><dt>Role</dt><dd>${esc(role)}</dd>
       <dt>Agent address</dt><dd>${esc(agent)}</dd><dt>Reputation contract</dt><dd>${esc(rep)}</dd>
       <dt>Escrow contract</dt><dd>${esc(escrow)}</dd><dt>Agent context</dt><dd>${esc(context)}</dd></dl>`;
   } catch (e) {

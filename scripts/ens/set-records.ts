@@ -4,7 +4,7 @@ import { sepolia } from "viem/chains";
 import { normalize, packetToBytes } from "viem/ens";
 import { parentName, publicClient, readJson } from "./common";
 
-// Writes text records for buyer.<name> and seller.<name> into the parent name's resolver.
+// Writes text records for each agent's username name (for example tunde.<name>) into the parent name's resolver.
 // ENSv2 serves subnames through the parent resolver, so no subname tokens are needed.
 // The wallet in DEPLOYER_PRIVATE_KEY must be the account that registered the parent name.
 //
@@ -26,14 +26,16 @@ async function main() {
   console.log(`Parent name: ${parentName}`);
   console.log(`Resolver:    ${resolver}`);
 
-  const roles: Record<string, string> = { buyer: agents.buyer, seller: agents.seller };
+  const roles: Record<string, { name: string; address: string }> = { buyer: agents.buyer, seller: agents.seller };
 
-  for (const [role, address] of Object.entries(roles)) {
-    const fullName = `${role}.${parentName}`;
+  for (const [role, { name, address }] of Object.entries(roles)) {
+    const fullName = `${name}.${parentName}`;
     const dnsName = toHex(packetToBytes(normalize(fullName)));
     const records: Record<string, string> = {
-      "agent-context": `Imshubs ${role} agent. Settles deals through the Imshubs Escrow contract and earns portable reputation.`,
+      "agent-context": `${name}, an Imshubs ${role} agent. Settles deals through the Imshubs Escrow contract and earns portable reputation.`,
       "imshubs.role": role,
+      "imshubs.username": name,
+      "imshubs.profile-contract": deployment.profile,
       "imshubs.address": address,
       "imshubs.reputation-contract": deployment.reputation,
       "imshubs.escrow-contract": deployment.escrow,

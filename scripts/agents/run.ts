@@ -10,7 +10,15 @@ import * as path from "path";
 
 const DAY = 24 * 60 * 60;
 
+// Agent usernames. They become the Profile username and the ENS name, for example tunde.imshubs.eth.
+// Override with BUYER_NAME and SELLER_NAME. Lowercase letters, digits and hyphens, 3 to 32 characters.
+const BUYER_NAME = process.env.BUYER_NAME || "amaka";
+const SELLER_NAME = process.env.SELLER_NAME || "tunde";
+const ENS_PARENT = process.env.ENS_NAME || "imshubs.eth";
+
 export interface AgentRunResult {
+  buyerName: string;
+  sellerName: string;
   buyer: string;
   seller: string;
   scoreAfterDeal: bigint;
@@ -19,8 +27,12 @@ export interface AgentRunResult {
 
 export async function runAgents(): Promise<AgentRunResult> {
   const [owner] = await ethers.getSigners();
+  for (const name of [BUYER_NAME, SELLER_NAME]) {
+    if (!/^[a-z0-9-]{3,32}$/.test(name)) throw new Error(`Invalid agent name "${name}"`);
+  }
   const live = network.name !== "hardhat" && network.name !== "localhost";
 
+  let profile: any;
   let reputation: any;
   let escrow: any;
   let buyer: any;
@@ -30,6 +42,7 @@ export async function runAgents(): Promise<AgentRunResult> {
   if (live) {
     const file = path.join(__dirname, "..", "..", "deployments", `${network.name}.json`);
     const d = JSON.parse(fs.readFileSync(file, "utf8"));
+    profile = await ethers.getContractAt("Profile", d.profile);
     reputation = await ethers.getContractAt("Reputation", d.reputation);
     escrow = await ethers.getContractAt("Escrow", d.escrow);
     amount = ethers.parseEther("0.0005");
@@ -46,14 +59,19 @@ export async function runAgents(): Promise<AgentRunResult> {
     buyer = signers[2];
     seller = signers[3];
     amount = ethers.parseEther("1");
+    profile = await ethers.deployContract("Profile");
     reputation = await ethers.deployContract("Reputation", [owner.address]);
     escrow = await ethers.deployContract("Escrow", [await reputation.getAddress(), 3 * DAY]);
     await reputation.setReporter(await escrow.getAddress(), true);
     await reputation.approvePlatform(owner.address, "Imshubs Agent Market");
   }
 
-  console.log(`Buyer agent:  ${buyer.address}`);
-  console.log(`Seller agent: ${seller.address}`);
+  // Each agent gets an Imshubs profile whose username is also its ENS label.
+  await (await profile.connect(buyer).createProfile(BUYER_NAME, `ens://${BUYER_NAME}.${ENS_PARENT}`)).wait();
+  await (await profile.connect(seller).createProfile(SELLER_NAME, `ens://${SELLER_NAME}.${ENS_PARENT}`)).wait();
+
+  console.log(`Buyer agent:  ${BUYER_NAME}.${ENS_PARENT} (${buyer.address})`);
+  console.log(`Seller agent: ${SELLER_NAME}.${ENS_PARENT} (${seller.address})`);
 
   // Deals 1 and 2: the seller delivers, the buyer releases.
   for (const terms of ["deal 1: data feed access, 7 days", "deal 2: market report, weekly"]) {
@@ -75,11 +93,15 @@ export async function runAgents(): Promise<AgentRunResult> {
 
   if (live) {
     const out = path.join(__dirname, "..", "..", "deployments", `${network.name}-agents.json`);
-    fs.writeFileSync(out, JSON.stringify({ buyer: buyer.address, seller: seller.address }, null, 2) + "\n");
+    fs.writeFileSync(out, JSON.stringify(
+        { buyer: { name: BUYER_NAME, address: buyer.address }, seller: { name: SELLER_NAME, address: seller.address } },
+        null,
+        2
+      ) + "\n");
     console.log(`Agent addresses saved to deployments/${network.name}-agents.json`);
   }
 
-  return { buyer: buyer.address, seller: seller.address, scoreAfterDeal, scoreAfterDispute };
+  return { buyerName: BUYER_NAME, sellerName: SELLER_NAME, buyer: buyer.address, seller: seller.address, scoreAfterDeal, scoreAfterDispute };
 }
 
 async function openDeal(escrow: any, platform: any, buyer: any, seller: any, amount: bigint, terms: string) {

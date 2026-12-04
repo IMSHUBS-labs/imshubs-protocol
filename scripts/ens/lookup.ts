@@ -1,13 +1,13 @@
 import { normalize } from "viem/ens";
-import { parentName, publicClient, reputationAbi } from "./common";
+import { parentName, publicClient, readJson, reputationAbi } from "./common";
 
 // Resolves an agent's ENS name, reads its text records, then reads its live reputation
 // from the Reputation contract named in those records. Nothing is hard-coded.
 //
-// Run: npm run ens:lookup -- seller.imshubs.eth
+// Run: npm run ens:lookup -- tunde.imshubs.eth
 
 async function main() {
-  const name = process.argv[2] || `seller.${parentName}`;
+  const name = process.argv[2] || `${readJson("sepolia-agents.json").seller.name}.${parentName}`;
   const client = publicClient();
   const read = (key: string) => client.getEnsText({ name: normalize(name), key });
 
