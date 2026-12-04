@@ -392,5 +392,31 @@ describe("Escrow", () => {
       expect(await reputation.getReputation(seller.address)).to.equal(10);
       expect(await reputation.getOutcomeCount(seller.address)).to.equal(1);
     });
+
+    it("adds outcomes from a second reporter that is not the escrow, such as a payments company", async () => {
+      const { escrow, reputation, owner, platform, otherPlatform, buyer, seller, stranger } = await loadFixture(deploy);
+
+      // The seller earns 10 through an escrow deal on platform A.
+      await escrow.connect(platform).createEscrow(buyer.address, seller.address, AMOUNT, TERMS, 7 * DAY);
+      await escrow.connect(buyer).fundEscrow(1, { value: AMOUNT });
+      await escrow.connect(buyer).release(1);
+
+      // Platform B reports from its own system, with no escrow involved.
+      const payments = stranger;
+      await reputation.connect(owner).setReporter(payments.address, true);
+      await reputation.connect(payments).recordOutcome(seller.address, otherPlatform.address, 5, ethers.id("invoice-paid-on-time"));
+
+      // One portable score carries both, and each platform's share stays visible.
+      expect(await reputation.getReputation(seller.address)).to.equal(15);
+      expect(await reputation.getOutcomeCount(seller.address)).to.equal(2);
+      expect(await reputation.getPlatformReputation(seller.address, platform.address)).to.equal(10);
+      expect(await reputation.getPlatformReputation(seller.address, otherPlatform.address)).to.equal(5);
+    });
+
+    it("refuses outcomes from a reporter the owner has not allowed", async () => {
+      const { reputation, otherPlatform, seller, stranger } = await loadFixture(deploy);
+      await expect(reputation.connect(stranger).recordOutcome(seller.address, otherPlatform.address, 50, ethers.id("fake")))
+        .to.be.revertedWithCustomError(reputation, "NotReporter");
+    });
   });
 });
