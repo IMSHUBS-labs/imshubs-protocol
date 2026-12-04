@@ -132,11 +132,13 @@ async function trustCard(input) {
   let username = null;
   if (hasProfile) username = (await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "getProfile", args: [address] })).username;
   const linked = name && username && name.split(".")[0] === username;
-  return `<div class="card"><div class="score">${esc(score)}</div><small>live portable reputation, ${esc(count)} recorded outcomes</small>
+  const outcomes = `${esc(count)} recorded ${Number(count) === 1 ? "outcome" : "outcomes"}`;
+  return `<div class="card trust"><div class="top"><div class="score">${esc(score)}</div>
+    <div><strong>live portable reputation</strong><br><small>${outcomes}, read from the chain just now</small></div></div>
+    <div class="chips">${role ? `<span class="chip">${esc(role)}</span>` : ""}${linked ? '<span class="chip good">profile matches ENS name</span>' : ""}${hasProfile ? '<span class="chip">on-chain profile</span>' : ""}</div>
     <dl><dt>Name</dt><dd>${esc(name || "(no ENS name)")}</dd>
     <dt>Wallet</dt><dd>${esc(address)}</dd>
-    <dt>Profile</dt><dd>${esc(username || "none")} ${linked ? '<span class="ok">matches the ENS name</span>' : ""}</dd>
-    ${role ? `<dt>Role</dt><dd>${esc(role)}</dd>` : ""}
+    <dt>Profile</dt><dd>${esc(username || "none")}</dd>
     ${context ? `<dt>Agent context</dt><dd>${esc(context)}</dd>` : ""}
     ${repContract ? `<dt>Reputation contract</dt><dd>${esc(repContract)}</dd>` : ""}</dl></div>`;
 }
