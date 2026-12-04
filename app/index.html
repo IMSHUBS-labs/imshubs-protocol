@@ -3,95 +3,159 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Imshubs: portable reputation and non-custodial escrow</title>
+<title>Imshubs: the trust layer for commerce</title>
+<meta name="description" content="A portable profile and reputation for every business and person, earned in non-custodial escrow and readable by any platform through ENS.">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <div class="brand"><img src="logo.png" alt="" class="logo"><strong>Imshubs</strong><span>Sepolia testnet</span></div>
-  <button id="connect">Connect wallet</button>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="#" data-tab="discover"><img src="logo.png" alt="" class="logo"><strong>Imshubs</strong></a>
+    <nav aria-label="Main">
+      <button data-tab="discover" class="on">Discover</button>
+      <button data-tab="account">Account</button>
+      <button data-tab="deals">Deals</button>
+      <button data-tab="build">Developers</button>
+    </nav>
+    <div class="top-right">
+      <span class="net"><i></i>Sepolia</span>
+      <div class="wallet">
+        <button id="connect">Connect wallet</button>
+        <div id="wallet-menu" class="menu" hidden>
+          <div class="menu-head"><span id="wm-name"></span><small id="wm-addr"></small><small id="wm-bal"></small></div>
+          <button class="menu-item" id="wm-copy">Copy address</button>
+          <a class="menu-item" id="wm-scan" target="_blank" rel="noopener">View on Etherscan</a>
+          <button class="menu-item danger" id="wm-disconnect">Disconnect</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </header>
-<main>
-  <h1 class="hero">Your name is your reputation.</h1>
-  <p class="lead">A profile and a reputation that belong to you, readable by any platform. Deals here are locked in non-custodial escrow and signed from your own wallet, and every outcome follows your <code>.imshubs.eth</code> name.</p>
-  <details class="costs">
-    <summary>What does this cost?</summary>
-    <ul>
-      <li><b>Imshubs charges no fee.</b> The contracts take no cut from deals or sign-ups.</li>
-      <li><b>You pay network fees (gas)</b> for transactions you send from your wallet: creating a profile, funding a deal, releasing or disputing, and withdrawing. On this test network that is free test ETH. On a real network it would be a small amount of real ETH, paid to the network and not to Imshubs.</li>
-      <li><b>You pay nothing for</b> claiming your name, opening a deal, or submitting a delivery. You only sign a message. The Imshubs server pays the network fee for those steps.</li>
-      <li><b>The deal amount</b> is held by the escrow contract, not by Imshubs, and goes to the seller or back to the buyer.</li>
-      <li>Who should pay for the steps the server covers on a real network is an open design question. It is not decided and nothing is charged for it today.</li>
-    </ul>
-  </details>
-  <div id="banner" class="banner" hidden></div>
-  <p class="hint"><a href="#" id="qr-connect" hidden>No browser wallet? Connect a phone wallet by QR code</a></p>
-  <nav>
-    <button data-tab="discover" class="on">Discover</button>
-    <button data-tab="account">My account</button>
-    <button data-tab="deals">Deals</button>
-    <button data-tab="build">Build on it</button>
-  </nav>
 
+<main>
+  <div id="banner" class="banner" hidden></div>
+
+  <!-- Discover -->
   <section id="discover">
-    <form id="search"><input id="q" placeholder="Search by name, e.g. tunde or tunde.imshubs.eth" autocomplete="off"><button>Look up</button></form>
+    <div class="hero">
+      <div class="hero-grid"><div>
+      <p class="eyebrow">Open protocol · live on Sepolia</p>
+      <h1>The trust layer for commerce.</h1>
+      <p class="lead">Trust in commerce is fragmented. Every platform keeps its own ratings, and a good record resets to zero on the next one. Imshubs gives every business and person one portable profile and reputation, earned through non-custodial escrow and readable by any platform through an ENS name.</p>
+      <div class="hero-cta">
+        <button id="cta-start">Create your profile</button>
+        <button class="alt" data-tab="build">For platforms</button>
+      </div>
+      </div>
+      <aside id="hero-card" class="hero-card" hidden></aside>
+      </div>
+      <div class="stats">
+        <div><b id="st-members">-</b><span>members with an ENS name</span></div>
+        <div><b id="st-outcomes">-</b><span>outcomes recorded on-chain</span></div>
+        <div><b>0%</b><span>Imshubs fee</span></div>
+        <div><b>Non-custodial</b><span>funds held by the contract</span></div>
+      </div>
+    </div>
+
+    <div class="steps3">
+      <div><span class="num">1</span><h4>Create a profile</h4><p>A username on-chain and a name like <code>you.imshubs.eth</code> that points to your wallet.</p></div>
+      <div><span class="num">2</span><h4>Trade through escrow</h4><p>The buyer funds the contract. A transparent agent checks delivery against the terms. You sign every decision.</p></div>
+      <div><span class="num">3</span><h4>Carry your reputation</h4><p>Each settled deal is recorded against your address. Any platform can read it before trusting you.</p></div>
+    </div>
+
+    <div class="section-head"><h2>Find a member</h2><p>Search by name. Scores and records are read live from the chain.</p></div>
+    <form id="search" class="searchbar"><input id="q" placeholder="Search by name, e.g. tunde or tunde.imshubs.eth" autocomplete="off" aria-label="Search members"><button>Look up</button></form>
     <div id="card"></div>
-    <h3>Members</h3>
+    <div class="section-head"><h2>Members</h2></div>
     <div id="directory" class="grid"></div>
   </section>
 
+  <!-- Account -->
   <section id="account" hidden>
+    <div class="section-head"><h2>Your account</h2><p>Two steps: an on-chain profile, then your ENS name.</p></div>
     <div id="acct-state"></div>
-    <form id="signup" hidden>
-      <h3>1. Create your profile</h3>
-      <p class="hint">Pick a username (3 to 32 letters, digits or hyphens). You sign this transaction in your wallet. It is a blockchain transaction, so your wallet pays a small network fee (test ETH here). Imshubs charges nothing.</p>
-      <input id="username" placeholder="username" autocomplete="off"><button>Create profile</button>
+    <div class="stepper" id="acct-steps"></div>
+    <form id="signup" class="panel" hidden>
+      <h3>Create your profile</h3>
+      <p class="hint">Choose a username: 3 to 32 lowercase letters, digits or hyphens. It becomes your name, <code>username.imshubs.eth</code>.</p>
+      <div class="inline"><input id="username" placeholder="username" autocomplete="off"><button>Create profile</button></div>
     </form>
-    <div id="claim" hidden>
-      <h3>2. Claim your ENS name</h3>
-      <p class="hint">You sign a message to prove the wallet is yours. The name is issued by Imshubs and points to your wallet. It never gives anyone control of your funds. This step is free for you: you only sign a message, and the Imshubs server pays the network fee for writing the records.</p>
+    <div id="claim" class="panel" hidden>
+      <h3>Claim your ENS name</h3>
+      <p class="hint">Proves the wallet is yours with a signature, then writes your name's records on Sepolia. The name points to your wallet and never gives anyone control of your funds.</p>
       <button id="claim-btn">Claim name</button>
     </div>
+    <div id="my-history"></div>
   </section>
 
+  <!-- Deals -->
   <section id="deals" hidden>
-    <form id="newdeal">
-      <h3>New deal (you are the buyer)</h3>
-      <p class="hint">Opening a deal is free for you: you only sign a message. Funding and releasing are transactions from your wallet, so you pay the network fee for those. The amount you fund is held by the contract, not by Imshubs.</p>
-      <input id="d-seller" placeholder="Seller: ENS name or 0x address" autocomplete="off">
-      <input id="d-item" placeholder="What is being delivered, e.g. market report">
-      <div class="row"><input id="d-qty" type="number" min="1" placeholder="Quantity"><input id="d-days" type="number" min="1" placeholder="Max days"><input id="d-amt" type="number" step="0.001" min="0.001" max="0.01" placeholder="ETH (max 0.01)"></div>
+    <div class="section-head"><h2>Deals</h2><p>Escrow between a buyer and a seller. The contract holds the money; you sign every step.</p></div>
+    <form id="newdeal" class="panel">
+      <h3>Start a deal as the buyer</h3>
+      <label>Seller<input id="d-seller" placeholder="ENS name or 0x address, e.g. ngozi" autocomplete="off"></label>
+      <label>What is being delivered<input id="d-item" placeholder="e.g. market report"></label>
+      <div class="row">
+        <label>Quantity<input id="d-qty" type="number" min="1" placeholder="4"></label>
+        <label>Deliver within (days)<input id="d-days" type="number" min="1" placeholder="7"></label>
+        <label>Amount (ETH, max 0.01)<input id="d-amt" type="number" step="0.001" min="0.001" max="0.01" placeholder="0.005"></label>
+      </div>
       <button>Open deal</button>
     </form>
-    <h3>Your deals</h3>
+    <div class="section-head"><h2>Your deals</h2></div>
     <div id="deal-list"></div>
   </section>
 
+  <!-- Developers -->
   <section id="build" hidden>
-    <div class="panel">
-      <h3>One trust layer, any business</h3>
-      <p class="hint">Imshubs is not a marketplace. The profile and the reputation score are a shared layer that any business can read or report into. The escrow in this demo is the first reporter: when a deal settles, it records the outcome by itself.</p>
-      <div class="paths">
-        <div><span class="chip">Read</span><p>Look up anyone's score before you trust them. Open to everyone, no approval.</p></div>
-        <div><span class="chip">Report</span><p>Record outcomes from your own system, such as a paid invoice, a completed tenancy or a delivered job. Needs an approved reporter.</p></div>
-        <div><span class="chip">Escrow</span><p>Use the non-custodial escrow, which reports outcomes for you. This is what the Deals tab runs.</p></div>
-      </div>
-      <p class="hint">Who could plug in: payments providers, rental and real estate platforms, freelance and trade platforms, marketplaces. These are examples of what the design allows. No outside company has integrated yet.</p>
+    <div class="section-head"><h2>Build on the trust layer</h2><p>Imshubs is infrastructure, not a marketplace. Any business can read the layer or report into it.</p></div>
+    <div class="paths">
+      <div class="panel"><span class="chip">Read</span><h4>Check before you trust</h4><p>Resolve a member's name and read their score and outcome count. Open to anyone, no approval.</p></div>
+      <div class="panel"><span class="chip">Report</span><h4>Add your own outcomes</h4><p>Record results from your own system, such as a paid invoice, a completed tenancy or a delivered job. Needs an approved reporter.</p></div>
+      <div class="panel"><span class="chip">Escrow</span><h4>Use the escrow</h4><p>Non-custodial deals that report outcomes automatically. This is what the Deals page runs, and it is the first reporter.</p></div>
     </div>
+    <p class="hint center">Payments providers, rental and real estate platforms, freelance and trade platforms and marketplaces could all plug in. These are examples of what the design allows; no outside company has integrated yet.</p>
     <div class="panel">
       <h3>Read a score in three calls</h3>
 <pre><code>const who = await client.getEnsText({ name: "tunde.imshubs.eth", key: "imshubs.address" });
 const score = await client.readContract({ address: REPUTATION, abi, functionName: "getReputation", args: [who] });
 const outcomes = await client.readContract({ address: REPUTATION, abi, functionName: "getOutcomeCount", args: [who] });</code></pre>
       <dl id="contracts"></dl>
-      <div class="actions"><a class="btnlink" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/integration.md" target="_blank" rel="noopener">Integration guide</a><a class="btnlink alt" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/evidence.md" target="_blank" rel="noopener">Evidence and tests</a></div>
+      <div class="actions"><a class="btnlink" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/integration.md" target="_blank" rel="noopener">Integration guide</a><a class="btnlink alt" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/evidence.md" target="_blank" rel="noopener">Evidence and tests</a><a class="btnlink alt" href="https://github.com/IMSHUBS-labs/imshubs-protocol" target="_blank" rel="noopener">Source code</a></div>
+    </div>
+    <div class="panel">
+      <h3>What Imshubs costs</h3>
+      <p class="hint">Imshubs takes no fee; the contracts have no fee logic. Transactions you send yourself cost a network fee paid to Ethereum, not to Imshubs. Steps marked "free for you" are paid by the Imshubs server. Every action shows its cost before you sign.</p>
     </div>
   </section>
 
-  <p id="status" class="status"></p>
-  <footer>Test network only. The server opens deals and settles disputes but can never move funds. <a id="repo" href="https://github.com/IMSHUBS-labs/imshubs-protocol">Source</a></footer>
+  <p id="status" class="status" role="status"></p>
 </main>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <div><img src="logo.png" alt="" class="logo sm"> <b>Imshubs</b> <span class="muted">Independent Market System Hubs</span></div>
+    <div class="muted">Test network only. Contracts are unaudited. The server opens deals and settles disputes but can never move funds.</div>
+    <div class="links"><a href="https://github.com/IMSHUBS-labs/imshubs-protocol" target="_blank" rel="noopener">Source</a><a href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/evidence.md" target="_blank" rel="noopener">Evidence</a><a href="#" id="qr-connect" hidden>Connect a phone wallet by QR</a></div>
+  </div>
+</footer>
+
+<!-- Confirmation and progress dialog -->
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="m-title">
+  <div class="sheet">
+    <h3 id="m-title"></h3>
+    <p id="m-what" class="hint"></p>
+    <dl id="m-rows" class="kv"></dl>
+    <ol id="m-steps" class="progress" hidden></ol>
+    <div id="m-result"></div>
+    <div class="actions end">
+      <button class="alt" id="m-cancel">Cancel</button>
+      <button id="modal-confirm">Continue</button>
+    </div>
+  </div>
+</div>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>
