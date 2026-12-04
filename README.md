@@ -99,11 +99,14 @@ This is an early MVP.
 3. Richer reputation history stored off-chain (Arweave) and indexed from the `contextHash` carried in `ReputationUpdated` events.
 4. Independent security review before any mainnet deployment.
 5. Wider ways for platforms to be approved, beyond an owner-managed list.
+6. Escrow exits that need both sides: a seller refund, a mutual cancel, and a delivery deadline after which an undelivered deal refunds the buyer.
+7. Dispute rulings by an arbiter panel instead of the platform, and a multisig as the registry owner, before mainnet.
 
 ## Design notes and limits
 
 - The registry owner decides which platforms are approved. This keeps early reputation hard to fake, and it is a deliberate trade-off that can be relaxed later.
 - Disputes are resolved by the platform that opened the deal. A time-based fallback stops funds from being locked if the platform disappears.
+- Funds never return to the buyer on their own. A buyer who does nothing lets the seller collect after the release deadline (7 days in the app), so the buyer must release or dispute before then. If a dispute is never settled, either side can claim an even split after 3 days. The app shows both deadlines and the matching buttons. A seller cannot refund a buyer directly yet.
 - Payouts that a recipient refuses to accept are held for later withdrawal, so a hostile contract cannot block a deal from settling.
 - Escrow currently holds native ETH. Token support is planned.
 - Names under `imshubs.eth` are issued by the server and are first come, first served. They are records on the parent name, not tokens a member holds, and the demo does not verify who is behind a name. Trust comes from the on-chain history behind the wallet, which is why every card shows the wallet, the score and the number of outcomes together.
