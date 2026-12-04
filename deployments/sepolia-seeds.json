@@ -1,0 +1,22 @@
+[
+  {
+    "name": "amaka",
+    "role": "buyer",
+    "address": "0x205fCb42fdA3f73af2d24f28e50Fc55b1Dc2B440"
+  },
+  {
+    "name": "tunde",
+    "role": "seller",
+    "address": "0x16989aB6EA66AfF0640B0365e3175c777e739184"
+  },
+  {
+    "name": "ngozi",
+    "role": "seller",
+    "address": "0xc4b72C65b2f8eF22adce43d62EFd0280FCE06939"
+  },
+  {
+    "name": "kemi",
+    "role": "seller",
+    "address": "0x986f5373ED51E6FC8b40CC306a68f0dB153461a2"
+  }
+]
