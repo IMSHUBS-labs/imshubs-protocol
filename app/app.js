@@ -28,6 +28,9 @@ const escrowAbi = parseAbi([
   "function fundEscrow(uint256 escrowId) payable",
   "function release(uint256 escrowId)",
   "function raiseDispute(uint256 escrowId, string reason)",
+  "function claimAfterDeadline(uint256 escrowId)",
+  "function claimExpiredDispute(uint256 escrowId)",
+  "function getDeal(uint256 escrowId) view returns ((address platform, address buyer, address seller, uint256 amount, bytes32 termsHash, uint64 releaseWindow, uint64 releaseDeadline, uint64 disputeDeadline, uint8 state))",
   "function withdraw()",
   "function pendingWithdrawals(address) view returns (uint256)",
 ]);
@@ -457,6 +460,8 @@ async function renderDeals() {
   box.innerHTML = `<div class="card"><div class="skel skel-line w40"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div></div>`;
   const { ids } = await api(`/deals/${account}`);
   const pending = await pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "pendingWithdrawals", args: [account] });
+  // The contract checks deadlines against the chain's clock, so the app uses the same one.
+  const chainNow = Number((await pub.getBlock({ blockTag: "latest" }).catch(() => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }))).timestamp);
   box.innerHTML = "";
   if (pending > 0n) {
     const w = document.createElement("div");
@@ -476,6 +481,10 @@ async function renderDeals() {
     const d = await api(`/deal/${id}`);
     const isBuyer = d.buyer === account, isSeller = d.seller === account;
     const rec = evaluateDelivery(d.terms, d.delivery);
+    const chain = await pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "getDeal", args: [BigInt(id)] }).catch(() => null);
+    const nowSec = chainNow;
+    const when = (t) => new Date(Number(t) * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const relDeadline = chain ? Number(chain.releaseDeadline) : 0, disDeadline = chain ? Number(chain.disputeDeadline) : 0;
     const el = document.createElement("div");
     el.className = "card";
     el.innerHTML = `<div class="deal-head"><strong>Deal #${esc(id)}</strong> <span class="tag ${esc(d.state)}">${esc(d.state)}</span><small>${isBuyer ? "you are the buyer" : "you are the seller"}</small></div>
@@ -485,6 +494,8 @@ async function renderDeals() {
       <dt>${isBuyer ? "Seller" : "Buyer"}</dt><dd class="mono">${esc(short(isBuyer ? d.seller : d.buyer))}</dd>
       <dt>Delivery</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)} in ${esc(d.delivery.days)} days` : "not submitted"}</dd></dl>
       ${d.state === "Funded" && d.delivery ? `<div class="agent"><b>Buyer agent check</b><dl style="margin-top:.4rem"><dt>Agent says</dt><dd><b class="${rec.action === "release" ? "ok" : "bad"}">${esc(rec.action)}</b>: ${esc(rec.reasons.join("; "))}</dd></dl><small class="hint">Transparent rules compare the delivery with the agreed terms. You make the final decision.</small></div>` : ""}
+      ${d.state === "Funded" && relDeadline ? `<p class="hint" style="margin:.5rem 0 0">${isBuyer ? `Release or dispute before <b>${esc(when(relDeadline))}</b>. After that, if you have done neither, the seller can collect the payment.` : nowSec > relDeadline ? `The buyer did not release or dispute in time. You can collect your payment now.` : `If the buyer does nothing, you can collect the payment after <b>${esc(when(relDeadline))}</b>.`}</p>` : ""}
+      ${d.state === "Disputed" && disDeadline ? `<p class="hint" style="margin:.5rem 0 0">${nowSec > disDeadline ? "The platform did not settle in time. Either of you can now claim an even split." : `The platform has until <b>${esc(when(disDeadline))}</b> to settle. If it does not, either of you can claim an even split.`}</p>` : ""}
       <div class="actions"></div>`;
     const actions = el.querySelector(".actions");
     const add = (labelText, cls, work) => { const b = document.createElement("button"); b.textContent = labelText; if (cls) b.className = cls; b.onclick = () => busy(b, async () => { await work(); }); actions.append(b); };
@@ -518,6 +529,12 @@ async function renderDeals() {
         async (step) => { step(0); body.signature = await wallet.signMessage({ message: deliveryMessage(body) }); step(1); await post("/delivery", body); step(2); await renderDeals(); return "Delivery submitted. The buyer's agent will check it."; });
       });
     }
+    if (isSeller && d.state === "Funded" && relDeadline && nowSec > relDeadline) add("Collect payment", "rec", () => send({
+      title: "Collect your payment", what: "The buyer neither released nor disputed before the deadline, so the contract lets you collect. Both of you gain reputation (+10).",
+      rows: [["Amount moved", `<b>${eth(d.amount)}</b> to you`]], doneStep: "Payment collected" }, escrowCall("claimAfterDeadline", [BigInt(id)])));
+    if ((isBuyer || isSeller) && d.state === "Disputed" && disDeadline && nowSec > disDeadline) add("Claim even split", "alt", () => send({
+      title: "Claim the even split", what: "The platform did not settle the dispute in time, so the contract splits the funds in half between you and the other side. Nobody's reputation changes.",
+      rows: [["Funds", `<b>${eth(d.amount)}</b> split between buyer and seller`]], doneStep: "Split claimed" }, escrowCall("claimExpiredDispute", [BigInt(id)])));
     if (d.state === "Disputed") add("Ask the platform to settle", "", () => act({
       title: "Settle the dispute", what: "The platform applies the same published rules to the agreed terms and the delivery, then pays the winner from the escrow.",
       rows: [["You sign", "Nothing"], ["Network fee", FREE], ["Imshubs fee", NOFEE]], steps: ["Settling on Sepolia", "Settled"] },

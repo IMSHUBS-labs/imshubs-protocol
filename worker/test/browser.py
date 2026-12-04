@@ -45,6 +45,10 @@ def confirm(page, expect=None):
     page.click("#m-cancel")
     return result
 
+def confirm_after(page, label):
+    page.click(f"text={label}")
+    return confirm(page)
+
 def connect_as(page, who, prefix):
     current["account"] = who
     page.reload(); page.click("#connect")
@@ -94,6 +98,32 @@ with sync_playwright() as p:
     page.click("text=Release funds"); page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("08-confirm-release")
     confirm(page); page.wait_for_selector("#deal-list .tag.Completed", timeout=40000); page.wait_for_timeout(400); shot("09-deal-completed")
     print("released, deal Completed")
+
+    # Timeouts: a funded deal nobody settles, then a dispute nobody resolves.
+    def new_deal(item):
+        page.fill("#d-seller", SELLER); page.fill("#d-item", item); page.fill("#d-qty", "1"); page.fill("#d-days", "7"); page.fill("#d-amt", "0.002")
+        page.click("#newdeal button"); confirm(page)
+        page.wait_for_selector("text=Fund 0.002 ETH into escrow"); page.click("text=Fund 0.002 ETH into escrow"); confirm(page)
+        page.wait_for_selector("#deal-list .tag.Funded")
+    new_deal("silent deal")
+    page.wait_for_selector("text=Release or dispute before"); print("buyer sees the release deadline")
+    connect_as(page, SELLER, "0x3C44"); page.click("nav [data-tab=deals]")
+    page.wait_for_selector("text=you can collect the payment after"); print("seller sees when payment becomes collectable")
+    rpc("evm_increaseTime", [8 * 86400]); rpc("evm_mine", [])
+    page.reload(); page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('0x3C44')")
+    page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Collect payment")
+    print("collect:", confirm_after(page, "Collect payment").split(".")[0])
+    page.wait_for_selector("#deal-list .tag.Completed")
+
+    connect_as(page, BUYER, "0x7099"); page.click("nav [data-tab=deals]")
+    new_deal("disputed deal")
+    page.click("#deal-list .card:first-of-type button:text-is(\"Dispute\")"); confirm(page); page.wait_for_selector("#deal-list .tag.Disputed")
+    page.wait_for_selector("text=The platform has until"); print("dispute shows the platform deadline")
+    rpc("evm_increaseTime", [4 * 86400]); rpc("evm_mine", [])
+    page.reload(); page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('0x7099')")
+    page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Claim even split"); shot("15-claim-even-split")
+    print("split:", confirm_after(page, "Claim even split").split(".")[0])
+    page.wait_for_selector("#deal-list .tag.Resolved")
 
     page.click("#connect"); page.wait_for_selector("#wallet-menu:not([hidden])"); shot("10-wallet-menu")
     page.click("#wm-disconnect"); page.wait_for_function("document.getElementById('connect').textContent === 'Connect wallet'")
