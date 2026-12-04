@@ -55,20 +55,23 @@ export async function runAgents(): Promise<AgentRunResult> {
   console.log(`Buyer agent:  ${buyer.address}`);
   console.log(`Seller agent: ${seller.address}`);
 
-  // Deal 1: the seller delivers, the buyer releases.
-  const dealId = await openDeal(escrow, owner, buyer, seller, amount, "deal 1: data feed access, 7 days");
-  await (await escrow.connect(buyer).fundEscrow(dealId, { value: amount })).wait();
-  await (await escrow.connect(buyer).release(dealId)).wait();
+  // Deals 1 and 2: the seller delivers, the buyer releases.
+  for (const terms of ["deal 1: data feed access, 7 days", "deal 2: market report, weekly"]) {
+    const id = await openDeal(escrow, owner, buyer, seller, amount, terms);
+    await (await escrow.connect(buyer).fundEscrow(id, { value: amount })).wait();
+    await (await escrow.connect(buyer).release(id)).wait();
+    console.log(`Deal ${id} completed.`);
+  }
   const scoreAfterDeal: bigint = await reputation.getReputation(seller.address);
-  console.log(`Deal ${dealId} completed. Seller portable score: ${scoreAfterDeal}`);
+  console.log(`Seller portable score after two completed deals: ${scoreAfterDeal}`);
 
-  // Deal 2: the buyer disputes, the platform resolves in the buyer's favour.
-  const disputedId = await openDeal(escrow, owner, buyer, seller, amount, "deal 2: model inference batch");
+  // Deal 3: the buyer disputes, the platform rules for the seller.
+  const disputedId = await openDeal(escrow, owner, buyer, seller, amount, "deal 3: model inference batch");
   await (await escrow.connect(buyer).fundEscrow(disputedId, { value: amount })).wait();
   await (await escrow.connect(buyer).raiseDispute(disputedId, "output did not match terms")).wait();
-  await (await escrow.connect(owner).resolveDispute(disputedId, buyer.address)).wait();
+  await (await escrow.connect(owner).resolveDispute(disputedId, seller.address)).wait();
   const scoreAfterDispute: bigint = await reputation.getReputation(seller.address);
-  console.log(`Deal ${disputedId} disputed and resolved for the buyer. Seller portable score: ${scoreAfterDispute}`);
+  console.log(`Deal ${disputedId} disputed and resolved for the seller. Seller portable score: ${scoreAfterDispute}`);
 
   if (live) {
     const out = path.join(__dirname, "..", "..", "deployments", `${network.name}-agents.json`);
