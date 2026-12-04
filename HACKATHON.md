@@ -18,10 +18,10 @@ Everything below was committed after the tag. See `git log v0.1-baseline..HEAD`.
 | Area | What was added | Status |
 | --- | --- | --- |
 | Network | Ethereum Sepolia config and deploy script | Done |
-| Agents | Buyer and seller agents. The buyer checks each delivery against the agreed terms, then releases or disputes. Tested | Done locally, Sepolia run pending |
-| ENS | Agent names buyer and seller under imshubs.eth with text records for address and contracts | Scripts written, Sepolia run pending |
-| Lookup | Resolve an ENS name, then read live reputation from the contract in its records | Script written, Sepolia run pending |
-| Demo | Web app: wallet sign-up, ENS names, seller directory, escrow with the buyer agent's recommendation, all signed in the user's wallet | Built and tested locally, deployment pending |
-| Server | Cloudflare Worker that opens deals and settles disputes with a platform key and writes ENS records. It never holds user funds | Built and tested locally, deployment pending |
+| Agents | Buyer and seller agents. The buyer checks each delivery against the agreed terms, then releases or disputes. Tested | Run on Sepolia |
+| ENS | Agent names buyer and seller under imshubs.eth with text records for address and contracts | Records written on Sepolia |
+| Lookup | Resolve an ENS name, then read live reputation from the contract in its records | Verified on Sepolia |
+| Demo | Web app: wallet sign-up, ENS names, seller directory, escrow with the buyer agent's recommendation, all signed in the user's wallet | Deployed on Cloudflare Pages; lookups verified live, signing flows in live testing |
+| Server | Cloudflare Worker that opens deals and settles disputes with a platform key and writes ENS records. It never holds user funds | Deployed on Cloudflare Workers; live testing of write paths in progress |
 
 AI assistance is documented in [AI_USAGE.md](AI_USAGE.md).
