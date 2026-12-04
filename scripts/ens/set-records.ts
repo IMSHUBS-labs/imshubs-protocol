@@ -20,15 +20,13 @@ async function main() {
   const wallet = createWalletClient({ account, chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL) });
 
   const deployment = readJson("sepolia.json");
-  const agents = readJson("sepolia-agents.json");
+  const seeds: { name: string; role: string; address: string }[] = readJson("sepolia-seeds.json");
 
   const resolver = await client.getEnsResolver({ name: normalize(parentName) });
   console.log(`Parent name: ${parentName}`);
   console.log(`Resolver:    ${resolver}`);
 
-  const roles: Record<string, { name: string; address: string }> = { buyer: agents.buyer, seller: agents.seller };
-
-  for (const [role, { name, address }] of Object.entries(roles)) {
+  for (const { name, role, address } of seeds) {
     const fullName = `${name}.${parentName}`;
     const dnsName = toHex(packetToBytes(normalize(fullName)));
     const records: Record<string, string> = {

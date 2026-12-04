@@ -7,7 +7,7 @@ import { parentName, publicClient, readJson, reputationAbi } from "./common";
 // Run: npm run ens:lookup -- tunde.imshubs.eth
 
 async function main() {
-  const name = process.argv[2] || `${readJson("sepolia-agents.json").seller.name}.${parentName}`;
+  const name = process.argv[2] || `${readJson("sepolia-seeds.json").find((m: any) => m.role === "seller").name}.${parentName}`;
   const client = publicClient();
   const read = (key: string) => client.getEnsText({ name: normalize(name), key });
 
