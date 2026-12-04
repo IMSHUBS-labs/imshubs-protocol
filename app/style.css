@@ -28,3 +28,6 @@ dl { display:grid; grid-template-columns:8rem 1fr; gap:.3rem .8rem; margin:.5rem
 dt { color:var(--mute); }
 .actions { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.6rem; }
 footer { margin-top:2rem; font-size:.85rem; color:var(--mute); }
+
+.logo { height:1.6rem; width:auto; vertical-align:middle; margin-right:.5rem; }
+.brand { display:flex; align-items:center; }
