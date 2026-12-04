@@ -13,6 +13,7 @@ const config = {
   chainId: 11155111,
   rpc: "https://ethereum-sepolia-rpc.publicnode.com",
   workerUrl: process.env.WORKER_URL || "",
+  walletConnectProjectId: process.env.WC_PROJECT_ID || "",
   ensParent: "imshubs.eth",
   profile: d.profile,
   reputation: d.reputation,
