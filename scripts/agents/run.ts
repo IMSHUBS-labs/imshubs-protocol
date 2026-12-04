@@ -1,6 +1,7 @@
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
+import { Delivery, Terms, evaluateDelivery, hashTerms } from "./policy";
 
 // Two autonomous agents, a buyer and a seller, settle deals through the Escrow contract.
 // A platform account (approved on Reputation) opens each deal. Reputation is recorded by Escrow.
@@ -73,23 +74,35 @@ export async function runAgents(): Promise<AgentRunResult> {
   console.log(`Buyer agent:  ${BUYER_NAME}.${ENS_PARENT} (${buyer.address})`);
   console.log(`Seller agent: ${SELLER_NAME}.${ENS_PARENT} (${seller.address})`);
 
-  // Deals 1 and 2: the seller delivers, the buyer releases.
-  for (const terms of ["deal 1: data feed access, 7 days", "deal 2: market report, weekly"]) {
-    const id = await openDeal(escrow, owner, buyer, seller, amount, terms);
-    await (await escrow.connect(buyer).fundEscrow(id, { value: amount })).wait();
-    await (await escrow.connect(buyer).release(id)).wait();
-    console.log(`Deal ${id} completed.`);
+  // The buyer agent checks each delivery against the agreed terms, then releases or disputes.
+  // Deal 1: the seller short-delivers, the buyer agent disputes and the platform refunds the buyer.
+  // Deals 2 and 3: honest deliveries, released. The seller rebuilds its reputation.
+  const scenarios: { label: string; terms: Terms; delivered: { quantity: number; days: number } }[] = [
+    { label: "deal 1", terms: { item: "data feed access", quantity: 200, maxDays: 10 }, delivered: { quantity: 150, days: 8 } },
+    { label: "deal 2", terms: { item: "market report", quantity: 4, maxDays: 7 }, delivered: { quantity: 4, days: 5 } },
+    { label: "deal 3", terms: { item: "model inference batch", quantity: 500, maxDays: 3 }, delivered: { quantity: 500, days: 2 } },
+  ];
+
+  let scoreAfterDispute = 0n;
+  for (const scenario of scenarios) {
+    const termsHash = hashTerms(scenario.terms);
+    const dealId = await openDeal(escrow, owner, buyer, seller, amount, termsHash);
+    await (await escrow.connect(buyer).fundEscrow(dealId, { value: amount })).wait();
+
+    const delivery: Delivery = { item: scenario.terms.item, ...scenario.delivered, termsHash };
+    const decision = evaluateDelivery(scenario.terms, delivery);
+    console.log(`${scenario.label}: buyer agent decides to ${decision.action} (${decision.reasons.join("; ")})`);
+
+    if (decision.action === "release") {
+      await (await escrow.connect(buyer).release(dealId)).wait();
+    } else {
+      await (await escrow.connect(buyer).raiseDispute(dealId, decision.reasons.join("; "))).wait();
+      await (await escrow.connect(owner).resolveDispute(dealId, buyer.address)).wait();
+      scoreAfterDispute = await reputation.getReputation(seller.address);
+    }
+    console.log(`${scenario.label}: seller portable score ${await reputation.getReputation(seller.address)}`);
   }
   const scoreAfterDeal: bigint = await reputation.getReputation(seller.address);
-  console.log(`Seller portable score after two completed deals: ${scoreAfterDeal}`);
-
-  // Deal 3: the buyer disputes, the platform rules for the seller.
-  const disputedId = await openDeal(escrow, owner, buyer, seller, amount, "deal 3: model inference batch");
-  await (await escrow.connect(buyer).fundEscrow(disputedId, { value: amount })).wait();
-  await (await escrow.connect(buyer).raiseDispute(disputedId, "output did not match terms")).wait();
-  await (await escrow.connect(owner).resolveDispute(disputedId, seller.address)).wait();
-  const scoreAfterDispute: bigint = await reputation.getReputation(seller.address);
-  console.log(`Deal ${disputedId} disputed and resolved for the seller. Seller portable score: ${scoreAfterDispute}`);
 
   if (live) {
     const out = path.join(__dirname, "..", "..", "deployments", `${network.name}-agents.json`);
@@ -104,10 +117,10 @@ export async function runAgents(): Promise<AgentRunResult> {
   return { buyerName: BUYER_NAME, sellerName: SELLER_NAME, buyer: buyer.address, seller: seller.address, scoreAfterDeal, scoreAfterDispute };
 }
 
-async function openDeal(escrow: any, platform: any, buyer: any, seller: any, amount: bigint, terms: string) {
+async function openDeal(escrow: any, platform: any, buyer: any, seller: any, amount: bigint, termsHash: string) {
   const tx = await escrow
     .connect(platform)
-    .createEscrow(buyer.address, seller.address, amount, ethers.id(terms), 7 * DAY);
+    .createEscrow(buyer.address, seller.address, amount, termsHash, 7 * DAY);
   await tx.wait();
   return (await escrow.nextEscrowId()) - 1n;
 }

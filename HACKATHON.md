@@ -18,7 +18,7 @@ Everything below was committed after the tag. See `git log v0.1-baseline..HEAD`.
 | Area | What was added | Status |
 | --- | --- | --- |
 | Network | Ethereum Sepolia config and deploy script | Done |
-| Agents | Buyer and seller agent scripts that settle deals through Escrow, with a test | Done locally, Sepolia run pending |
+| Agents | Buyer and seller agents. The buyer checks each delivery against the agreed terms, then releases or disputes. Tested | Done locally, Sepolia run pending |
 | ENS | Agent names buyer and seller under imshubs.eth with text records for address and contracts | Scripts written, Sepolia run pending |
 | Lookup | Resolve an ENS name, then read live reputation from the contract in its records | Script written, Sepolia run pending |
 | Demo | A static page that does the lookup live in the browser | Page written, hosting pending |

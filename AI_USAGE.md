@@ -11,6 +11,7 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 | File or area | What the AI did |
 | --- | --- |
 | `scripts/agents/run.ts` | Drafted the buyer and seller agent flow |
+| `scripts/agents/policy.ts` | Drafted the buyer agent's rule-based delivery check |
 | `test/Agents.test.ts` | Drafted the test for the agent flow |
 | `hardhat.config.ts`, `package.json`, `.env.example` | Drafted the Sepolia network entry and script names |
 | `HACKATHON.md`, `AI_USAGE.md` | Drafted the before and after record |
