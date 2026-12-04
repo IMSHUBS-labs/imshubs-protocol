@@ -35,20 +35,49 @@ npm run demo        # local demo: a deal on one platform, reputation read from a
 
 The demo shows a supplier completing a deal on a supplier marketplace, then a separate trade network reading the supplier's portable score without ever having traded with them.
 
+## Live demo on Sepolia
+
+- App: https://imshubs-app.pages.dev
+- Server: https://imshubs-worker.hotechy2020.workers.dev (`/health` should answer `{"ok":true}`)
+- Contracts on Sepolia: `Profile` [0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067](https://sepolia.etherscan.io/address/0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067), `Reputation` [0x60523056074eB675eE02C204983Df84f5853bC5E](https://sepolia.etherscan.io/address/0x60523056074eB675eE02C204983Df84f5853bC5E), `Escrow` [0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b](https://sepolia.etherscan.io/address/0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b)
+- ENS parent name: `imshubs.eth` on Sepolia
+
+Everyone who signs up gets a name of the form `username.imshubs.eth`. The name resolves to the member's wallet, and its text records carry an agent description, the role, and the addresses of the three contracts. A platform that has never seen the member can resolve the name, read the score from the `Reputation` contract, and decide how much to trust them.
+
+### How a judge can test it
+
+You need a wallet on the Sepolia test network. Use a fresh test wallet. Never use a wallet that holds real funds.
+
+1. **Quick look, no wallet needed.** Open the app, stay on Discover, and type part of a name such as `tunde`. The cards show live scores read from the chain and names resolved through ENS. Nothing here is hard-coded.
+2. **Full cycle, two wallets.** Free test ETH comes from the [Google Cloud Sepolia faucet](https://cloud.google.com/application/web3/faucet/ethereum/sepolia) or the [Alchemy faucet](https://www.alchemy.com/faucets/ethereum-sepolia). About 0.03 ETH per wallet is plenty.
+   - Wallet A (seller): My account, create a profile, then claim the name. You sign a message and the server writes the ENS records.
+   - Wallet B (buyer): do the same, then open Deals and start a deal with wallet A's name as the seller. Deals are capped at 0.01 ETH.
+   - The buyer signs to fund. The seller opens Deals and submits what was delivered. The buyer then sees a recommendation from the rule-based buyer agent and signs either the release or a dispute.
+   - Back on Discover, search both names. The scores moved because of what you signed.
+3. **Phone wallets.** On a phone, open the app inside the MetaMask app browser, or use the QR code link to connect any WalletConnect wallet.
+
+If your wallet shows a message such as "Requested resource not available", its default Sepolia connection is struggling. In the wallet, open Settings, Networks, Sepolia and set the RPC URL to `https://ethereum-sepolia-rpc.publicnode.com`.
+
+### What the server can and cannot do
+
+The server (a Cloudflare Worker) holds two keys. One belongs to the approved platform wallet. It opens deals and resolves disputes, and it cannot fund, release or withdraw anything on a user's behalf. The other writes ENS records for new members. Funding, release, dispute and withdrawal are always signed in the user's own wallet. Deals are limited to 0.01 test ETH.
+
+The buyer agent is a transparent rule set: item, quantity and a maximum number of days, written into the deal and compared with what the seller reports. It is not a language model. The agent recommends and the human signs.
+
 ## Status
 
 This is an early MVP.
 
 - Contracts, tests and a local demo are in this repository.
 - Test coverage: 100% of lines across the contracts.
-- Not yet deployed to a public testnet.
+- Deployed to Sepolia with a working web app, a small server, and ENS names under `imshubs.eth`.
 - **Not audited.** Do not use with real funds.
 
 **Agentic Markets (ETHGlobal, December 2026):** the tag `v0.1-baseline` marks the state of this repository before the hackathon. Work after that tag adds agent support, ENS names and a testnet deployment.
 
 ## Roadmap
 
-1. Testnet deployment and published contract addresses.
+1. A paid plan that lets a member point their own `.eth` name at their profile. This is roadmap only and is not built.
 2. A small integration kit so a platform can connect in a few calls.
 3. Richer reputation history stored off-chain (Arweave) and indexed from the `contextHash` carried in `ReputationUpdated` events.
 4. Independent security review before any mainnet deployment.
@@ -60,6 +89,9 @@ This is an early MVP.
 - Disputes are resolved by the platform that opened the deal. A time-based fallback stops funds from being locked if the platform disappears.
 - Payouts that a recipient refuses to accept are held for later withdrawal, so a hostile contract cannot block a deal from settling.
 - Escrow currently holds native ETH. Token support is planned.
+- Names under `imshubs.eth` are issued by the server and are first come, first served. They are records on the parent name, not tokens a member holds, and the demo does not verify who is behind a name. Trust comes from the on-chain history behind the wallet, which is why every card shows the wallet, the score and the number of outcomes together.
+- The server holds a platform key and an ENS key. Neither can move a user's funds, but a stolen platform key could open deals and settle disputes on that platform. A production platform would use its own key management.
+- ENS agent registration through ERC-8004 (ENSIP-25) is not implemented.
 
 More detail in [docs/architecture.md](docs/architecture.md).
 
