@@ -79,7 +79,10 @@ with sync_playwright() as p:
 
     connect_as(page, BUYER, "0x7099")
     page.click("nav [data-tab=deals]")
-    page.fill("#d-seller", SELLER); page.fill("#d-item", "market report"); page.fill("#d-qty", "4"); page.fill("#d-days", "7"); page.fill("#d-amt", "0.005")
+    page.fill("#d-seller", SELLER); page.wait_for_selector("#d-seller-check.good"); print("seller check:", page.inner_text("#d-seller-check")[:60]); shot("16-seller-check")
+    page.fill("#d-seller", "nobody.imshubs.eth"); page.wait_for_selector("#d-seller-check.bad"); print("unknown seller flagged")
+    page.fill("#d-seller", "0x000000000000000000000000000000000000dEaD"); page.wait_for_selector("#d-seller-check.warn"); print("address with no profile flagged")
+    page.fill("#d-seller", SELLER); page.wait_for_selector("#d-seller-check.good"); page.fill("#d-item", "market report"); page.fill("#d-qty", "4"); page.fill("#d-days", "7"); page.fill("#d-amt", "0.005")
     page.click("#newdeal button"); page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("05-confirm-open-deal")
     print("deal:", confirm(page).split(".")[0])
     page.wait_for_selector("text=Fund 0.005 ETH into escrow"); page.click("text=Fund 0.005 ETH into escrow")

@@ -423,6 +423,35 @@ $("claim-btn").onclick = (e) => busy(e.target, async () => {
   });
 });
 
+// Live check of the seller field: shows who the name really points to before the buyer opens a deal.
+let sellerTimer = null, sellerSeq = 0;
+async function checkSeller() {
+  const box = $("d-seller-check"), raw = $("d-seller").value.trim(), seq = ++sellerSeq;
+  const show = (cls, html) => { if (seq === sellerSeq) { box.className = `seller-check ${cls}`; box.innerHTML = html; } };
+  if (!raw) return show("", "");
+  show("", `<span class="muted">Checking this seller...</span>`);
+  try {
+    const { address, name } = await resolveIdentity(raw);
+    const [[score, count], has] = await Promise.all([
+      readScore(address),
+      pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "hasProfile", args: [address] }),
+    ]);
+    const record = name ? await pub.getEnsText({ name, key: "imshubs.address" }).catch(() => null) : null;
+    const username = has ? (await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "getProfile", args: [address] })).username : "";
+    const stats = `Score <b>${esc(score)}</b> from ${esc(count)} outcomes`;
+    if (name && record && getAddress(record) === address && username && name.split(".")[0] === username) {
+      show("good", `<b>Verified member.</b> ${esc(name)} belongs to wallet <code>${esc(short(address))}</code>. ${stats}.`);
+    } else if (name) {
+      show("warn", `<b>Not verified.</b> ${esc(name)} points to <code>${esc(short(address))}</code>, but it is not a matching Imshubs member record. ${stats}. Check with the seller before you send money.`);
+    } else {
+      show(has ? "good" : "warn", has ? `Wallet <code>${esc(short(address))}</code> has the Imshubs profile <b>${esc(username)}</b>. ${stats}.` : `Wallet <code>${esc(short(address))}</code> has no Imshubs profile yet. ${stats}.`);
+    }
+  } catch {
+    show("bad", `<b>No member found</b> for "${esc(raw)}". Check the spelling, or paste the seller's wallet address.`);
+  }
+}
+$("d-seller").addEventListener("input", () => { clearTimeout(sellerTimer); sellerTimer = setTimeout(checkSeller, 450); });
+
 // ---------- deals ----------
 $("newdeal").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
   needWallet();

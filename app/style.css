@@ -201,3 +201,11 @@ pre code { background:none; color:inherit; padding:0; }
   dl, .kv { grid-template-columns:1fr; gap:.1rem; } dt { margin-top:.45rem; }
   .bigscore { text-align:left; }
 }
+
+.seller-check { font-size:.93rem; margin:-.25rem 0 .9rem; padding:0; border-radius:10px; }
+.seller-check:empty { display:none; }
+.seller-check.good, .seller-check.warn, .seller-check.bad { padding:.6rem .8rem; }
+.seller-check.good { background:var(--ok-soft); color:var(--ok); }
+.seller-check.warn { background:var(--warn-soft); color:#8a5a00; }
+.seller-check.bad { background:var(--bad-soft); color:var(--bad); }
+.seller-check code { background:transparent; color:inherit; padding:0; }
