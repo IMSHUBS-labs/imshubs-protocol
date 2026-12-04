@@ -79,6 +79,8 @@ with sync_playwright() as p:
 
     page.click("nav button[data-tab=discover]"); page.fill("#q", SELLER); page.click("#search button")
     page.wait_for_selector("#card .score"); print("seller card score:", page.inner_text("#card .score"))
+    page.fill("#q", "nobodyhasthisname"); page.click("#search button")
+    page.wait_for_selector("text=No member name contains"); print("partial search with no match is explained")
     b.close()
 
 print("console errors:", [e for e in errors if "favicon" not in e])

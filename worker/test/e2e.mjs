@@ -75,6 +75,10 @@ await scenario("short delivery", terms, { item: "market report", quantity: 2, da
 const score = await pub.readContract({ address: reputation, abi: repAbi, functionName: "getReputation", args: [seller.address] });
 assert(score === 10n - 20n + 0n || score === 0n || score === 10n, `seller score is ${score}`);
 
+// Name index starts empty and is served as a list
+const names = await call("GET", "/names");
+assert(names.status === 200 && Array.isArray(names.data.names) && names.data.names.length === 0, "names index starts empty");
+
 // Safety checks
 const bad = { buyer: buyer.address, seller: seller.address, amountWei: parseEther("5").toString(), terms };
 bad.signature = await buyer.signMessage({ message: dealMessage(bad) });

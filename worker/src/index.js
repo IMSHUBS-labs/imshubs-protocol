@@ -173,6 +173,9 @@ async function claimName(env, body) {
       await publicClient.waitForTransactionReceipt({ hash });
     }
   }
+  const index = JSON.parse((await env.STORE.get("names:index")) || "{}");
+  index[username] = getAddress(address);
+  await env.STORE.put("names:index", JSON.stringify(index));
   return { name: full, tx: hash };
 }
 
@@ -182,6 +185,11 @@ export default {
     const url = new URL(request.url);
     try {
       if (request.method === "GET" && url.pathname === "/health") return json(env, { ok: true });
+      if (request.method === "GET" && url.pathname === "/names") {
+        const index = JSON.parse((await env.STORE.get("names:index")) || "{}");
+        const parent = env.ENS_NAME || "imshubs.eth";
+        return json(env, { names: Object.entries(index).map(([u, address]) => ({ name: `${u}.${parent}`, address })) });
+      }
       if (request.method === "GET" && url.pathname.startsWith("/deal/")) return json(env, await getDeal(env, url.pathname.split("/")[2]));
       if (request.method === "GET" && url.pathname.startsWith("/deals/")) {
         const ids = JSON.parse((await env.STORE.get(`user:${url.pathname.split("/")[2].toLowerCase()}`)) || "[]");

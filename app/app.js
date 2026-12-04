@@ -32,46 +32,85 @@ const pub = createPublicClient({ chain: sepolia, transport: http(cfg.rpc) });
 let wallet = null;
 let account = null;
 
+
+// Plain-language messages for the errors people actually hit.
+function explain(e) {
+  const raw = String(e?.shortMessage || e?.message || e);
+  const code = e?.code ?? e?.cause?.code;
+  if (code === 4001 || /user rejected|denied/i.test(raw)) return "You cancelled the request in your wallet. Nothing was sent.";
+  if (code === -32002 && /already pending/i.test(raw)) return "Your wallet already has a request waiting. Open it and approve or reject it, then try again.";
+  if (/Requested resource not available|Invalid parameters were provided/i.test(raw)) {
+    return `${esc(raw)}<br><small>This usually means your wallet's Sepolia connection is struggling, not that Imshubs failed. In your wallet open Settings, Networks, Sepolia, and set the RPC URL to ${esc(cfg.rpc)}, then try again.</small>`;
+  }
+  if (/insufficient funds/i.test(raw)) return "This wallet does not have enough Sepolia ETH for the transaction and gas. Use a faucet, then try again.";
+  if (/chain|network/i.test(raw) && /mismatch|switch|expected/i.test(raw)) return "Your wallet is on a different network. Switch it to Sepolia and try again.";
+  return esc(raw);
+}
+
 const setStatus = (html) => { $("status").innerHTML = html; };
 const busy = async (button, work) => {
   if (button) button.disabled = true;
   try { return await work(); }
-  catch (e) { setStatus(`<span class="bad">${esc(e.shortMessage || e.message)}</span>`); }
+  catch (e) { setStatus(`<span class="bad">${explain(e)}</span>`); }
   finally { if (button) button.disabled = false; }
 };
 const needWallet = () => { if (!account) throw new Error("Connect your wallet first"); };
 
 // ---------- wallet ----------
-async function connect() {
-  if (!window.ethereum) {
+let provider = null;
+
+async function qrProvider() {
+  if (!cfg.walletConnectProjectId) return null;
+  const { EthereumProvider } = await import("./vendor/walletconnect.js");
+  const wc = await EthereumProvider.init({
+    projectId: cfg.walletConnectProjectId,
+    chains: [cfg.chainId],
+    showQrModal: true,
+    rpcMap: { [cfg.chainId]: cfg.rpc },
+    metadata: { name: "Imshubs", description: "Portable reputation and non-custodial escrow", url: location.origin, icons: [] },
+  });
+  if (!wc.session) await wc.connect();
+  return wc;
+}
+
+async function connect(forceQr = false) {
+  provider = forceQr || !window.ethereum ? await qrProvider() : window.ethereum;
+  if (!provider) {
     $("banner").hidden = false;
-    $("banner").innerHTML = "No wallet found. On a phone, open this page inside the MetaMask app browser. On a computer, install the MetaMask extension, then reload.";
+    $("banner").innerHTML = "No wallet found in this browser. Install the MetaMask extension and reload, or open this page inside a wallet app's browser on your phone.";
     return;
   }
-  const [addr] = await window.ethereum.request({ method: "eth_requestAccounts" });
-  try {
-    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
-  } catch (e) {
-    if (e.code === 4902) {
-      await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: "0xaa36a7", chainName: "Sepolia", nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 }, rpcUrls: [cfg.rpc], blockExplorerUrls: ["https://sepolia.etherscan.io"] }] });
-    } else throw e;
+  const [addr] = await provider.request({ method: "eth_requestAccounts" });
+  if (provider === window.ethereum) {
+    try {
+      await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
+    } catch (e) {
+      if (e.code === 4902) {
+        await provider.request({ method: "wallet_addEthereumChain", params: [{ chainId: "0xaa36a7", chainName: "Sepolia", nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 }, rpcUrls: [cfg.rpc], blockExplorerUrls: ["https://sepolia.etherscan.io"] }] });
+      } else throw e;
+    }
   }
   account = getAddress(addr);
-  wallet = createWalletClient({ account, chain: sepolia, transport: custom(window.ethereum) });
+  wallet = createWalletClient({ account, chain: sepolia, transport: custom(provider) });
   $("connect").textContent = short(account);
   const bal = await pub.getBalance({ address: account });
   $("banner").hidden = bal > parseEther("0.002");
   $("banner").innerHTML = `Your wallet has ${formatEther(bal)} Sepolia ETH. Get free test ETH from <a href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noopener">Google's Sepolia faucet</a> or <a href="https://www.alchemy.com/faucets/ethereum-sepolia" target="_blank" rel="noopener">Alchemy's</a>, then come back.`;
   await Promise.all([renderAccount(), renderDeals()]);
 }
-$("connect").onclick = (e) => busy(e.target, connect);
-if (window.ethereum) window.ethereum.on?.("accountsChanged", () => location.reload());
+$("connect").onclick = (e) => busy(e.target, () => connect(false));
+if (cfg.walletConnectProjectId) {
+  $("qr-connect").hidden = false;
+  $("qr-connect").onclick = (e) => { e.preventDefault(); busy(null, () => connect(true)); };
+}
+const hookEvents = (p) => { p?.on?.("accountsChanged", () => location.reload()); p?.on?.("disconnect", () => location.reload()); };
+hookEvents(window.ethereum);
 
 // ---------- identity ----------
 async function resolveIdentity(input) {
   const value = input.trim();
   if (isAddress(value)) return { address: getAddress(value), name: null };
-  const name = normalize(value);
+  const name = normalize(value.includes(".") ? value : `${value}.${cfg.ensParent}`);
   const [text, addr] = await Promise.all([
     pub.getEnsText({ name, key: "imshubs.address" }).catch(() => null),
     pub.getEnsAddress({ name }).catch(() => null),
@@ -102,26 +141,67 @@ async function trustCard(input) {
     ${repContract ? `<dt>Reputation contract</dt><dd>${esc(repContract)}</dd>` : ""}</dl></div>`;
 }
 
-$("search").onsubmit = (e) => { e.preventDefault(); busy(null, async () => { $("card").innerHTML = "Looking up..."; $("card").innerHTML = await trustCard($("q").value); setStatus(""); }).catch(() => {}); };
+// One card per member: name, live score and outcome count.
+function memberCard(name, into) {
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML = `<strong>${esc(name)}</strong><br><small>loading...</small>`;
+  into.append(el);
+  resolveIdentity(name).then(async ({ address }) => {
+    const [score, count] = await Promise.all([
+      pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "getReputation", args: [address] }),
+      pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "getOutcomeCount", args: [address] }),
+    ]);
+    el.innerHTML = `<strong>${esc(name)}</strong><div class="score">${esc(score)}</div><small>${esc(count)} ${Number(count) === 1 ? "outcome" : "outcomes"}<br>${esc(short(address))}</small><div class="actions"><button class="alt">View</button></div>`;
+    el.querySelector("button").onclick = () => { $("q").value = name; $("search").requestSubmit(); };
+  }).catch(() => { el.innerHTML = `<strong>${esc(name)}</strong><br><small class="bad">could not resolve</small>`; });
+}
+
+// Every known member name: the seeded sellers plus names claimed in the app.
+async function allNames() {
+  const claimed = cfg.workerUrl ? await api("/names").then((r) => r.names.map((n) => n.name)).catch(() => []) : [];
+  return [...new Set([...cfg.seeds, ...claimed])];
+}
+
+// Typing part of a name lists every member whose name contains it.
+async function searchMembers(text) {
+  const needle = text.trim().toLowerCase().replace(/\.imshubs\.eth$/, "");
+  const names = (await allNames()).filter((n) => n.toLowerCase().includes(needle));
+  const box = $("card");
+  box.innerHTML = "";
+  if (!names.length) { box.innerHTML = `<small>No member name contains "${esc(needle)}". Try another spelling, or paste a full ENS name or a 0x address.</small>`; return; }
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  box.append(grid);
+  names.forEach((n) => memberCard(n, grid));
+}
+
+const looksExact = (v) => isAddress(v.trim()) || /\.[a-z]{2,}$/i.test(v.trim());
+$("search").onsubmit = (e) => {
+  e.preventDefault();
+  busy(null, async () => {
+    const q = $("q").value;
+    if (!q.trim()) return;
+    $("card").innerHTML = "Looking up...";
+    if (looksExact(q)) $("card").innerHTML = await trustCard(q);
+    else await searchMembers(q);
+    setStatus("");
+  }).catch(() => {});
+};
+let typing;
+$("q").oninput = () => {
+  clearTimeout(typing);
+  const v = $("q").value;
+  if (v.trim().length < 2 || looksExact(v)) return;
+  typing = setTimeout(() => busy(null, () => searchMembers(v)), 300);
+};
 
 async function renderDirectory() {
   const box = $("directory");
-  if (!cfg.seeds.length) { box.innerHTML = "<small>No seeded members yet.</small>"; return; }
   box.innerHTML = "";
-  for (const name of cfg.seeds) {
-    const el = document.createElement("div");
-    el.className = "card";
-    el.innerHTML = `<strong>${esc(name)}</strong><br><small>loading...</small>`;
-    box.append(el);
-    resolveIdentity(name).then(async ({ address }) => {
-      const [score, count] = await Promise.all([
-        pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "getReputation", args: [address] }),
-        pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "getOutcomeCount", args: [address] }),
-      ]);
-      el.innerHTML = `<strong>${esc(name)}</strong><div class="score">${esc(score)}</div><small>${esc(count)} outcomes</small><div class="actions"><button class="alt">View</button></div>`;
-      el.querySelector("button").onclick = () => { $("q").value = name; $("search").requestSubmit(); };
-    }).catch(() => { el.innerHTML = `<strong>${esc(name)}</strong><br><small class="bad">could not resolve</small>`; });
-  }
+  const names = await allNames();
+  if (!names.length) { box.innerHTML = "<small>No members yet.</small>"; return; }
+  names.forEach((n) => memberCard(n, box));
 }
 
 // ---------- account ----------
@@ -167,6 +247,7 @@ $("claim-btn").onclick = (e) => busy(e.target, async () => {
   const r = await post("/claim", body);
   setStatus(`You now own the name ${esc(r.name)}. ${txLink(r.tx)}`);
   await renderAccount();
+  renderDirectory();
 });
 
 // ---------- deals ----------
