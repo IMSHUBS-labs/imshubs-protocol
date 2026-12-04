@@ -17,6 +17,9 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 | `HACKATHON.md`, `AI_USAGE.md` | Drafted the before and after record |
 | `scripts/ens/common.ts`, `scripts/ens/set-records.ts`, `scripts/ens/lookup.ts` | Drafted the ENS record writer and the lookup script |
 | `docs/demo/index.html` | Drafted the lookup demo page |
+| `app/` (web app: wallet connect, sign-up, directory, trust card, deals) | Drafted the front end |
+| `worker/` (platform server and its tests) | Drafted the Cloudflare Worker and its end-to-end tests |
+| `scripts/seed.ts`, `scripts/approve-platform.ts`, `scripts/write-config.ts`, `docs/deploy-app.md` | Drafted setup and seeding scripts and the deployment guide |
 
 ## What the project owner did
 
