@@ -64,6 +64,8 @@ You need a wallet on the Sepolia test network. Use a fresh test wallet. Never us
    - Back on Discover, search both names. The scores moved because of what you signed.
 3. **Phone wallets.** On a phone, open the app inside the MetaMask app browser, or use the QR code link to connect any WalletConnect wallet.
 
+Before every action the app shows what will happen, whether you sign a message or a transaction, the network fee and who pays it. Imshubs never charges a fee.
+
 If your wallet shows a message such as "Requested resource not available", its default Sepolia connection is struggling. In the wallet, open Settings, Networks, Sepolia and set the RPC URL to `https://ethereum-sepolia-rpc.publicnode.com`.
 
 ### What it costs

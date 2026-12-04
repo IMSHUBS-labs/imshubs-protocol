@@ -22,7 +22,7 @@ Each `Escrow` and `Reputation` event on Etherscan (`EscrowCreated`, `ReputationU
 | Contracts (`npm test`) | Profile, Reputation and Escrow: creating, funding, cancelling, releasing, claiming after the deadline, disputes and their resolution, the even split when a platform never resolves, hostile recipients that refuse ETH, the zero floor on scores, owner and reporter permissions, and a second reporter (not the escrow) adding to the same portable score | 57 passing |
 | Agents (`test/Agents.test.ts`, part of the above) | The rule-based buyer agent: release on a matching delivery, dispute on a short, late, wrong or missing delivery | Included above |
 | Server end to end (`worker/test/run.sh`) | The Worker against a local chain: open a deal, store a delivery, agent recommendation, dispute resolution, the name index, refusal of oversized deals, wrong signers and out-of-order resolution | All checks pass |
-| Browser end to end (`worker/test/browser.py`) | The real web app in a browser with a test wallet: connect, create profiles, open, fund, deliver, release, read the new score, partial name search | All steps pass, no console errors |
+| Browser end to end (`worker/test/browser.py`) | The real web app in a browser with a test wallet: connect, the confirmation dialog before each action (what happens, what it costs, who pays), create profiles, open, fund, deliver, the agent check, release, the outcome in the reputation history, disconnect, partial name search | All steps pass, no console errors |
 
 Line coverage of the contracts was 100% at the `v0.1-baseline` tag.
 
