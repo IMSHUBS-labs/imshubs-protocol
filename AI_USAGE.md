@@ -20,6 +20,10 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 | `app/` (web app: wallet connect, sign-up, directory, trust card, deals) | Drafted the front end |
 | `worker/` (platform server and its tests) | Drafted the Cloudflare Worker and its end-to-end tests |
 | `scripts/seed.ts`, `scripts/approve-platform.ts`, `scripts/write-config.ts`, `docs/deploy-app.md` | Drafted setup and seeding scripts and the deployment guide |
+| `scripts/build-vendor.mjs`, `app/vendor-src/`, `app/vendor/walletconnect.js` | Drafted the QR wallet connection bundle (the bundle itself is third-party WalletConnect code) |
+| `app/` name search, error messages, cost panel, interface styling, "Build on it" tab | Drafted these additions to the front end |
+| `README.md` (live demo, judge guide, costs, layer section, limits), `docs/integration.md` (read and report paths), `docs/evidence.md` | Drafted the documentation added after the baseline |
+| `test/Escrow.test.ts` (two tests for a second reporter) | Drafted the tests showing a non-escrow reporter adding to the same score |
 
 ## What the project owner did
 
@@ -27,6 +31,8 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 - Reviews each change before it is kept
 - Creates and funds the test wallet, holds the keys, and runs every deployment from his own machine
 - Registers the ENS name and signs every ENS transaction
+- Tested every live flow on Sepolia in his own wallets (profile, name claim, deal, dispute, QR connection, search)
+- Supplied the logo and the WalletConnect project
 - Records the demo video in his own voice
 
 ## Prompts and planning
