@@ -86,12 +86,22 @@ function dialog({ title, what, rows, steps, confirm = "Continue" }) {
     $("m-cancel").onclick = () => { $("modal").hidden = true; done(false); };
   });
 }
+let runId = 0, stuckTimer = null;
 function progress(index) {
   $("m-steps").hidden = false;
   $("modal-confirm").hidden = true; $("m-cancel").hidden = true;
   [...$("m-steps").children].forEach((li, i) => { li.className = i < index ? "done" : i === index ? "active" : ""; });
+  // If a step takes too long (a wallet app that never answers, a suspended phone tab), give the person a way out.
+  clearTimeout(stuckTimer);
+  stuckTimer = setTimeout(() => {
+    $("m-result").className = "";
+    $("m-result").textContent = "Still waiting. If your wallet is open, approve or reject there. You can also close this: anything that already went through will show in your account or deals after a refresh.";
+    $("m-cancel").hidden = false; $("m-cancel").textContent = "Close";
+    $("m-cancel").onclick = () => { $("modal").hidden = true; runId++; };
+  }, 30000);
 }
 function finish(html, ok = true) {
+  clearTimeout(stuckTimer);
   [...$("m-steps").children].forEach((li) => { if (li.className === "active") li.className = ok ? "done" : "fail"; if (ok && !li.className) li.className = "done"; });
   $("m-result").innerHTML = html; $("m-result").className = ok ? "" : "err";
   $("m-cancel").hidden = false; $("m-cancel").textContent = "Close";
@@ -100,8 +110,10 @@ function finish(html, ok = true) {
 // Runs an action through the dialog. `run(step)` calls step(i) as it moves on and returns the success message.
 async function act(spec, run) {
   if (!(await dialog(spec))) return;
-  try { finish(await run(progress)); }
-  catch (e) { finish(explain(e), false); }
+  const my = ++runId;
+  const step = (i) => { if (my === runId) progress(i); };
+  try { const html = await run(step); if (my === runId) finish(html); }
+  catch (e) { if (my === runId) finish(explain(e), false); }
 }
 async function feeFor(call) {
   try {
