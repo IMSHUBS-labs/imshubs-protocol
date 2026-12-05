@@ -95,7 +95,7 @@ function progress(index) {
   clearTimeout(stuckTimer);
   stuckTimer = setTimeout(() => {
     $("m-result").className = "";
-    $("m-result").textContent = "Still waiting. If your wallet is open, approve or reject there. You can also close this: anything that already went through will show in your account or deals after a refresh.";
+    $("m-result").textContent = "Still waiting. If your wallet is open, approve or reject there. If nothing appears, close this, choose Disconnect in the wallet menu, connect again and retry. Anything that already went through will show after a refresh.";
     $("m-cancel").hidden = false; $("m-cancel").textContent = "Close";
     $("m-cancel").onclick = () => { $("modal").hidden = true; runId++; };
   }, 30000);
@@ -165,8 +165,13 @@ async function connect(forceQr = false) {
   await renderDeals();
 }
 
+// A WalletConnect session the wallet no longer knows about makes every request hang. Clearing it forces a fresh pairing.
+const purgeWalletConnect = () => {
+  try { Object.keys(localStorage).filter((k) => /^(wc@2|WALLETCONNECT|@w3m|W3M|@appkit)/i.test(k)).forEach((k) => localStorage.removeItem(k)); } catch {}
+};
 async function disconnect() {
-  try { if (provider && provider !== window.ethereum) await provider.disconnect?.(); } catch {}
+  try { if (provider && provider !== window.ethereum) await Promise.race([provider.disconnect?.(), new Promise((r) => setTimeout(r, 3000))]); } catch {}
+  if (provider !== window.ethereum) purgeWalletConnect();
   try { if (provider === window.ethereum) await provider.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] }); } catch {}
   try { localStorage.removeItem("imshubs.connected"); } catch {}
   provider = wallet = account = myName = null;
