@@ -433,10 +433,29 @@ $("claim-btn").onclick = (e) => busy(e.target, async () => {
     rows: [["You sign", "A message only. No transaction"], ["Network fee", FREE], ["Imshubs fee", NOFEE], ["Control", "The name points to your wallet. It gives no one access to your funds"]],
     steps: ["Sign the message in your wallet", "Writing your ENS records on Sepolia", "Name live"],
   }, async (step) => {
-    step(0); body.signature = await wallet.signMessage({ message: claimMessage(body) });
-    step(1); const r = await post("/claim", body);
+    // On a phone the page is suspended while the wallet app is open, so the reply can be lost even though the
+    // claim went through. Watch the chain too: once the name points to this wallet, the claim is done.
+    const full = `${p.username}.${cfg.ensParent}`;
+    const live = async () => { try { return (await resolveIdentity(full)).address.toLowerCase() === account.toLowerCase(); } catch { return false; } };
+    let stop = () => {}, seen = null;
+    if (!(await live())) {
+      seen = new Promise((resolve) => {
+        const check = async () => { if (await live()) resolve({ name: full, tx: null }); };
+        const iv = setInterval(check, 4000), vis = () => { if (!document.hidden) check(); };
+        document.addEventListener("visibilitychange", vis);
+        stop = () => { clearInterval(iv); document.removeEventListener("visibilitychange", vis); };
+      });
+    }
+    step(0);
+    const normal = (async () => {
+      body.signature = await wallet.signMessage({ message: claimMessage(body) });
+      step(1); return await post("/claim", body);
+    })();
+    normal.catch(() => {});
+    let r;
+    try { r = seen ? await Promise.race([normal, seen]) : await normal; } finally { stop(); }
     step(2); await renderAccount(); renderDirectory();
-    return `You now own <b>${esc(r.name)}</b>. ${txLink(r.tx)}`;
+    return `You now own <b>${esc(r.name)}</b>.${r.tx ? " " + txLink(r.tx) : ""}`;
   });
 });
 
