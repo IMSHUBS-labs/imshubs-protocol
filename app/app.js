@@ -263,7 +263,7 @@ async function trustCard(input) {
   const linked = name && username && name.split(".")[0] === username;
   const title = name || username || short(address);
   return `<div class="card profile">
-    <div class="profile-top"><div class="avatar lg">${esc(title[0])}</div>
+    <div class="profile-top">${avatarHtml(address, title, true)}
       <div class="grow"><h3>${esc(title)}</h3><span class="mono">${esc(address)}</span>
         <div class="chips">${role ? `<span class="chip">${esc(role)}</span>` : ""}${linked ? '<span class="chip good">profile matches ENS name</span>' : ""}${hasProfile ? '<span class="chip">on-chain profile</span>' : '<span class="chip">no profile</span>'}</div></div>
       <div class="bigscore"><div class="score">${esc(score)}</div><small>portable reputation</small><small>${esc(count)} recorded ${Number(count) === 1 ? "outcome" : "outcomes"}</small></div></div>
@@ -297,7 +297,7 @@ function memberCard(name, into) {
       stats.outcomes += count; $("st-outcomes").textContent = stats.outcomes.toString();
       if ($("hero-card").hidden) heroCard(name, address, score, count);
     }
-    el.innerHTML = `<div class="who"><div class="avatar">${esc(name[0])}</div><div><strong>${esc(name)}</strong><small>${esc(short(address))}</small></div></div>
+    el.innerHTML = `<div class="who">${avatarHtml(address, name)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small></div></div>
       <div class="metric"><b class="score">${esc(score)}</b><span>${esc(count)} ${Number(count) === 1 ? "outcome" : "outcomes"}</span></div>
       <div class="actions" style="margin-top:0"><button class="alt">View profile</button></div>`;
     el.onclick = () => { $("q").value = name; busy(null, () => showProfile(name)); };
@@ -308,12 +308,48 @@ function memberCard(name, into) {
 async function heroCard(name, address, score, count) {
   const role = await pub.getEnsText({ name, key: "imshubs.role" }).catch(() => null);
   $("hero-card").innerHTML = `<div class="cap"><span>How any platform sees a member</span><i>live</i></div>
-    <div class="who"><div class="avatar lg">${esc(name[0])}</div><div><strong>${esc(name)}</strong><small>${esc(short(address))}</small></div></div>
+    <div class="who">${avatarHtml(address, name, true)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small></div></div>
     <div class="metric" style="margin-top:.8rem"><b class="score">${esc(score)}</b><span>portable reputation</span></div>
     <dl><dt>Outcomes</dt><dd>${esc(count)} recorded on-chain</dd>${role ? `<dt>Role</dt><dd>${esc(role)}</dd>` : ""}<dt>Read from</dt><dd>ENS + Reputation contract, Sepolia</dd></dl>`;
   $("hero-card").hidden = false;
   $("hero-card").onclick = () => { $("q").value = name; busy(null, () => showProfile(name)); };
   $("hero-card").style.cursor = "pointer";
+}
+
+// Each address gets its own pattern, the same on every page and every platform: no upload, no photo.
+function avatarHtml(address, fallback = "?", lg = false) {
+  const a = String(address || "").toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(a)) return `<div class="avatar${lg ? " lg" : ""}">${esc(String(fallback)[0] || "?")}</div>`;
+  const h = a.slice(2), n = (i) => parseInt(h.slice(i, i + 2), 16);
+  const h1 = Math.round(n(0) / 255 * 360), h2 = (h1 + 40 + Math.round(n(2) / 255 * 120)) % 360;
+  let cells = "";
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) {
+    if (n(4 + (y * 3 + x) * 2) % 2) {
+      cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+      if (x < 2) cells += `<rect x="${4 - x}" y="${y}" width="1" height="1"/>`;
+    }
+  }
+  return `<div class="avatar idn${lg ? " lg" : ""}" style="background:linear-gradient(135deg,hsl(${h1} 70% 55%),hsl(${h2} 70% 45%))" aria-hidden="true"><svg viewBox="-1 -1 7 7" fill="rgba(255,255,255,.85)" shape-rendering="crispEdges">${cells}</svg></div>`;
+}
+
+// Address to verified member name, for deal cards. A name is shown only if its ENS record points back to the address.
+const nameCache = new Map();
+async function nameFor(address) {
+  const key = String(address).toLowerCase();
+  if (nameCache.has(key)) return nameCache.get(key);
+  const job = (async () => {
+    const listed = cfg.workerUrl ? await api("/names").then((r) => r.names).catch(() => []) : [];
+    let name = listed.find((x) => String(x.address).toLowerCase() === key)?.name;
+    if (!name) {
+      for (const seed of cfg.seeds) {
+        try { if ((await resolveIdentity(seed)).address.toLowerCase() === key) { name = seed; break; } } catch {}
+      }
+    }
+    if (!name) return null;
+    try { return (await resolveIdentity(name)).address.toLowerCase() === key ? name : null; } catch { return null; }
+  })();
+  nameCache.set(key, job);
+  return job;
 }
 
 async function allNames() {
@@ -401,7 +437,7 @@ async function renderAccount() {
   steps(claimed ? 3 : 2);
   $("claim").hidden = !!claimed;
   const [score, count] = await readScore(account);
-  $("acct-state").innerHTML = `<div class="card"><div class="who"><div class="avatar lg">${esc(p.username[0])}</div><div><strong>${esc(p.username)}</strong><small>${claimed ? `ENS name <b>${esc(name)}</b> is live` : "ENS name not claimed yet"}</small></div>
+  $("acct-state").innerHTML = `<div class="card"><div class="who">${avatarHtml(account, p.username, true)}<div><strong>${esc(p.username)}</strong><small>${claimed ? `ENS name <b>${esc(name)}</b> is live` : "ENS name not claimed yet"}</small></div>
     <div class="bigscore" style="margin-left:auto"><div class="score">${esc(score)}</div><small>${esc(count)} outcomes</small></div></div></div>`;
   history(account).then((h) => ($("my-history").innerHTML = `<div class="panel"><h3>Your reputation history</h3>${timeline(h)}</div>`)).catch(() => {});
 }
@@ -535,16 +571,38 @@ function track(d) {
   return `<ol class="track">${STAGES.map((s, i) => `<li class="${i < reached ? (bad && i === 3 ? "bad" : "done") : ""}">${i === 3 && d.state === "Disputed" ? "In dispute" : s}</li>`).join("")}</ol>`;
 }
 
-async function renderDeals() {
-  const box = $("deal-list");
-  if (!account) { box.innerHTML = `<div class="card"><p class="hint" style="margin:0">Connect your wallet to see your deals.</p></div>`; return; }
-  if (!cfg.workerUrl) { box.innerHTML = "<p class='hint'>Server not configured.</p>"; return; }
-  box.innerHTML = `<div class="card"><div class="skel skel-line w40"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div></div>`;
+let dealSig = "", dealsRefreshing = false;
+async function renderDeals(quiet = false) {
+  const live = $("deal-list");
+  if (!quiet) { dealSig = await buildDeals(live, false); stampLive(); return; }
+  if (dealsRefreshing || !account || !$("modal").hidden || $("deals").hidden || document.hidden) return;
+  dealsRefreshing = true;
+  try {
+    const tmp = document.createElement("div");
+    const sig = await buildDeals(tmp, true);
+    if (sig !== dealSig) { dealSig = sig; live.replaceChildren(...tmp.childNodes); }
+    stampLive();
+  } catch { /* a missed refresh is fine; the next one will try again */ }
+  finally { dealsRefreshing = false; }
+}
+function stampLive() {
+  const t = $("deals-live"); if (!t) return;
+  t.querySelector("span").textContent = `Live · ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+}
+setInterval(() => renderDeals(true), 12000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) renderDeals(true); });
+
+async function buildDeals(box, quiet) {
+  if (!account) { box.innerHTML = `<div class="card"><p class="hint" style="margin:0">Connect your wallet to see your deals.</p></div>`; return "none"; }
+  if (!cfg.workerUrl) { box.innerHTML = "<p class='hint'>Server not configured.</p>"; return "none"; }
+  if (!quiet) box.innerHTML = `<div class="card"><div class="skel skel-line w40"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div></div>`;
+  const sig = [];
   const { ids } = await api(`/deals/${account}`);
   const pending = await pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "pendingWithdrawals", args: [account] });
   // The contract checks deadlines against the chain's clock, so the app uses the same one.
   const chainNow = Number((await pub.getBlock({ blockTag: "latest" }).catch(() => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }))).timestamp);
   box.innerHTML = "";
+  sig.push(String(pending), ids.join(","));
   if (pending > 0n) {
     const w = document.createElement("div");
     w.className = "card";
@@ -558,7 +616,7 @@ async function renderDeals() {
     });
     box.append(w);
   }
-  if (!ids.length) { box.insertAdjacentHTML("beforeend", `<div class="card"><p class="hint" style="margin:0">No deals yet. Start one above.</p></div>`); return; }
+  if (!ids.length) { box.insertAdjacentHTML("beforeend", `<div class="card"><p class="hint" style="margin:0">No deals yet. Start one above.</p></div>`); return sig.join("|"); }
   for (const id of ids.slice().reverse()) {
     const d = await api(`/deal/${id}`);
     const isBuyer = d.buyer === account, isSeller = d.seller === account;
@@ -567,13 +625,17 @@ async function renderDeals() {
     const nowSec = chainNow;
     const when = (t) => new Date(Number(t) * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const relDeadline = chain ? Number(chain.releaseDeadline) : 0, disDeadline = chain ? Number(chain.disputeDeadline) : 0;
+    sig.push(`${id}:${d.state}:${JSON.stringify(d.delivery || null)}:${nowSec > relDeadline}:${nowSec > disDeadline}`);
+    const other = isBuyer ? d.seller : d.buyer;
+    const otherName = await nameFor(other).catch(() => null);
     const el = document.createElement("div");
     el.className = "card";
+    el.dataset.role = isBuyer ? "buyer" : "seller";
     el.innerHTML = `<div class="deal-head"><strong>Deal #${esc(id)}</strong> <span class="tag ${esc(d.state)}">${esc(d.state)}</span><small>${isBuyer ? "you are the buyer" : "you are the seller"}</small></div>
       ${track(d)}
       <dl><dt>Terms</dt><dd>${esc(d.terms.quantity)} x ${esc(d.terms.item)} within ${esc(d.terms.maxDays)} days</dd>
       <dt>Amount</dt><dd>${eth(d.amount)}</dd>
-      <dt>${isBuyer ? "Seller" : "Buyer"}</dt><dd class="mono">${esc(short(isBuyer ? d.seller : d.buyer))}</dd>
+      <dt>${isBuyer ? "Seller" : "Buyer"}</dt><dd><span class="party">${avatarHtml(other, otherName || "?")}${otherName ? `<b>${esc(otherName)}</b><span class="chip good">ENS verified</span>` : `<span class="mono">${esc(short(other))}</span>`}</span></dd>
       ${d.state === "Funded" || d.state === "Disputed" ? `<dt>Held in escrow</dt><dd><b>${eth(d.amount)}</b> <a href="${scan("address", esc(cfg.escrow))}" target="_blank" rel="noopener">verify on Etherscan</a></dd>` : ""}
       <dt>Delivery</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)} in ${esc(d.delivery.days)} days` : "not submitted"}</dd></dl>
       ${d.state === "Funded" && d.delivery ? `<div class="agent"><b>Buyer agent check</b><dl style="margin-top:.4rem"><dt>Agent says</dt><dd><b class="${rec.action === "release" ? "ok" : "bad"}">${esc(rec.action)}</b>: ${esc(rec.reasons.join("; "))}</dd></dl><small class="hint">Transparent rules compare the delivery with the agreed terms. You make the final decision.</small></div>` : ""}
@@ -624,6 +686,7 @@ async function renderDeals() {
     async (step) => { step(0); const r = await post("/resolve", { id }); step(1); await renderDeals(); return `Settled in favour of ${esc(short(r.winner))}: ${esc(r.reasons.join("; "))}. ${txLink(r.tx)}`; }));
     box.append(el);
   }
+  return sig.join("|");
 }
 
 // ---------- developers ----------
@@ -634,10 +697,17 @@ function renderContracts() {
     <dt>Escrow</dt><dd>${link(cfg.escrow)}</dd><dt>ENS parent</dt><dd>${esc(cfg.ensParent)}</dd>`;
 }
 
+document.querySelectorAll("#deal-filter button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("#deal-filter button").forEach((x) => x.classList.toggle("on", x === b));
+  $("deal-list").dataset.filter = b.dataset.f;
+}));
+$("deals-live").onclick = () => busy($("deals-live"), () => renderDeals(true));
+
 // ---------- navigation ----------
 function showTab(tab) {
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   ["discover", "account", "deals", "build"].forEach((t) => ($(t).hidden = t !== tab));
+  if (tab === "deals") setTimeout(() => renderDeals(true), 0);
   window.scrollTo({ top: 0 });
 }
 document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); showTab(b.dataset.tab); }));

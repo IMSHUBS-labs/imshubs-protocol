@@ -216,3 +216,19 @@ pre code { background:none; color:inherit; padding:0; }
 .livebar a { font-weight:600; text-decoration:none; }
 .livebar a:hover { text-decoration:underline; }
 @media (max-width:640px) { .livebar { font-size:.82rem; gap:.3rem .9rem; } }
+
+/* Generated avatars */
+.avatar.idn { padding:5px; } .avatar.lg.idn { padding:7px; }
+.avatar.idn svg { width:100%; height:100%; display:block; }
+.party { display:inline-flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+.party .avatar { width:26px; height:26px; border-radius:8px; padding:3px; }
+/* Deals header: filter and live status */
+.deals-head { display:flex; align-items:center; gap:.8rem; flex-wrap:wrap; }
+.deals-head h2 { margin-right:auto; }
+.seg { display:inline-flex; background:#fff; border:1px solid var(--line); border-radius:999px; padding:3px; }
+.seg button { background:none; color:var(--mute); border:0; padding:.35rem .85rem; border-radius:999px; font-size:.85rem; font-weight:600; box-shadow:none; }
+.seg button.on { background:var(--accent); color:#fff; }
+.livepill { background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:.35rem .8rem; font-size:.8rem; font-weight:600; box-shadow:none; display:inline-flex; align-items:center; gap:.4rem; }
+.livepill i { width:8px; height:8px; border-radius:50%; background:#16a34a; display:inline-block; }
+#deal-list[data-filter="buyer"] > [data-role="seller"], #deal-list[data-filter="seller"] > [data-role="buyer"] { display:none; }
+@media (max-width:640px) { .deals-head h2 { width:100%; } }

@@ -91,11 +91,28 @@ with sync_playwright() as p:
     confirm(page); page.wait_for_selector("#deal-list .tag.Funded"); print("funded")
     assert "Held in escrow" in page.inner_text("#deal-list") and page.locator("#deal-list a:text-is(\"verify on Etherscan\")").count() >= 1; print("held amount and Etherscan link shown")
 
+    assert page.locator("#deal-list .party .avatar.idn").count() >= 1; print("deal card shows the other side:", page.locator("#deal-list .party").first.inner_text().replace("\n", " "))
+    # A second window for the buyer that is never reloaded: it must pick up the seller's delivery by itself.
+    watch = b.new_page(viewport={"width":1280,"height":900})
+    watch.on("pageerror", lambda e: errors.append(str(e)))
+    def buyer_only(m, ps):
+        params = json.loads(ps)
+        if m in ("eth_requestAccounts", "eth_accounts"): return json.dumps([BUYER])
+        return json.dumps(handle(m, params))
+    watch.expose_function("__rpc", buyer_only); watch.add_init_script(MOCK)
+    watch.goto("http://localhost:8788/"); watch.click("#connect")
+    watch.wait_for_function("document.getElementById('connect').textContent.includes('0x7099')")
+    watch.click("nav [data-tab=deals]"); watch.wait_for_selector("#deal-list .tag.Funded")
+    assert "not submitted" in watch.inner_text("#deal-list")
+
     connect_as(page, SELLER, "0x3C44")
     page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Submit delivery")
     inputs = page.locator("#deal-list .deliver input")
     inputs.nth(1).fill("4"); inputs.nth(2).fill("5"); page.click("text=Submit delivery"); confirm(page)
     print("delivery submitted")
+    watch.wait_for_selector("#deal-list >> text=Agent says", timeout=30000); print("buyer window updated by itself, no reload")
+    watch.click("#deal-filter [data-f=seller]"); assert watch.locator("#deal-list > [data-role=buyer]:visible").count() == 0
+    watch.click("#deal-filter [data-f=all]"); print("deal filter works"); watch.close()
 
     connect_as(page, BUYER, "0x7099")
     page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Agent says"); page.wait_for_timeout(400); shot("07-deal-agent-check")
