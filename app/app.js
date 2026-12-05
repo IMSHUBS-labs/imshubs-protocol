@@ -25,6 +25,7 @@ const repAbi = parseAbi([
 ]);
 const [repEvent] = parseAbi(["event ReputationUpdated(address indexed user, address indexed platform, int256 delta, bytes32 contextHash, uint256 newScore)"]);
 const escrowAbi = parseAbi([
+  "function nextEscrowId() view returns (uint256)",
   "function fundEscrow(uint256 escrowId) payable",
   "function release(uint256 escrowId)",
   "function raiseDispute(uint256 escrowId, string reason)",
@@ -333,7 +334,23 @@ $("q").oninput = () => {
   typing = setTimeout(() => busy(null, () => searchMembers(v)), 300);
 };
 
+async function renderLiveBar() {
+  const bar = $("livebar"); if (!bar) return;
+  const ext = (label, addr) => `<a href="${scan("address", esc(addr))}" target="_blank" rel="noopener">${label} ↗</a>`;
+  const base = `<span><span class="dot"></span>Live on Sepolia</span> ${ext("Profile", cfg.profile)} ${ext("Reputation", cfg.reputation)} ${ext("Escrow", cfg.escrow)}`;
+  bar.innerHTML = base;
+  try {
+    const [next, bal] = await Promise.all([
+      pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "nextEscrowId" }),
+      pub.getBalance({ address: cfg.escrow }),
+    ]);
+    const opened = Number(next) - 1;
+    bar.innerHTML = base + ` <span><b>${opened}</b> ${opened === 1 ? "deal" : "deals"} opened</span> <span><b>${eth(bal)}</b> held by the escrow contract</span>`;
+  } catch { /* keep the links if the read fails */ }
+}
+
 async function renderDirectory() {
+  renderLiveBar();
   const box = $("directory");
   box.innerHTML = "";
   const names = await allNames();

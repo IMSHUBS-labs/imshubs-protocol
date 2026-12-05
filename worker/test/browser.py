@@ -63,6 +63,7 @@ with sync_playwright() as p:
     page.expose_function("__rpc", lambda m, ps: json.dumps(handle(m, json.loads(ps))))
     page.add_init_script(MOCK)
     page.goto("http://localhost:8788/"); page.wait_for_timeout(800); shot("01-home")
+    page.wait_for_selector("#livebar a"); assert page.locator("#livebar a").count() == 3; page.wait_for_function("document.querySelector(\"#livebar\").innerText.includes(\"held by the escrow contract\")"); print("live bar:", page.inner_text("#livebar").replace("\n"," "))
     page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('...')")
     print("connected")
 
