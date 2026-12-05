@@ -88,6 +88,7 @@ with sync_playwright() as p:
     page.wait_for_selector("text=Fund 0.005 ETH into escrow"); page.click("text=Fund 0.005 ETH into escrow")
     page.wait_for_selector("#modal:not([hidden])"); page.wait_for_timeout(400); shot("06-confirm-fund")
     confirm(page); page.wait_for_selector("#deal-list .tag.Funded"); print("funded")
+    assert "Held in escrow" in page.inner_text("#deal-list") and page.locator("#deal-list a:text-is(\"verify on Etherscan\")").count() >= 1; print("held amount and Etherscan link shown")
 
     connect_as(page, SELLER, "0x3C44")
     page.click("nav [data-tab=deals]"); page.wait_for_selector("text=Submit delivery")

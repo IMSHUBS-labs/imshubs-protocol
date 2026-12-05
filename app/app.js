@@ -521,6 +521,7 @@ async function renderDeals() {
       <dl><dt>Terms</dt><dd>${esc(d.terms.quantity)} x ${esc(d.terms.item)} within ${esc(d.terms.maxDays)} days</dd>
       <dt>Amount</dt><dd>${eth(d.amount)}</dd>
       <dt>${isBuyer ? "Seller" : "Buyer"}</dt><dd class="mono">${esc(short(isBuyer ? d.seller : d.buyer))}</dd>
+      ${d.state === "Funded" || d.state === "Disputed" ? `<dt>Held in escrow</dt><dd><b>${eth(d.amount)}</b> <a href="${scan("address", esc(cfg.escrow))}" target="_blank" rel="noopener">verify on Etherscan</a></dd>` : ""}
       <dt>Delivery</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)} in ${esc(d.delivery.days)} days` : "not submitted"}</dd></dl>
       ${d.state === "Funded" && d.delivery ? `<div class="agent"><b>Buyer agent check</b><dl style="margin-top:.4rem"><dt>Agent says</dt><dd><b class="${rec.action === "release" ? "ok" : "bad"}">${esc(rec.action)}</b>: ${esc(rec.reasons.join("; "))}</dd></dl><small class="hint">Transparent rules compare the delivery with the agreed terms. You make the final decision.</small></div>` : ""}
       ${d.state === "Funded" && relDeadline ? `<p class="hint" style="margin:.5rem 0 0">${isBuyer ? `Release or dispute before <b>${esc(when(relDeadline))}</b>. After that, if you have done neither, the seller can collect the payment.` : nowSec > relDeadline ? `The buyer did not release or dispute in time. You can collect your payment now.` : `If the buyer does nothing, you can collect the payment after <b>${esc(when(relDeadline))}</b>.`}</p>` : ""}
