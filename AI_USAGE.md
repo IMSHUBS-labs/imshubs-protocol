@@ -2,7 +2,9 @@
 
 This file records where AI tools were used during the Agentic Markets hackathon (December 2026), as the event rules require.
 
-**Tools:** Claude (Anthropic) was the main coding and documentation assistant. Earlier drafting used Antigravity. DeepSeek was used to review code and Gemini for research. The idea, the scope and the roadmap are the owner's.
+**Tools for the hackathon work (after `v0.1-baseline`):** Claude (Anthropic) was the coding and documentation assistant. The idea, the scope and the roadmap are the owner's.
+
+**Before the hackathon (baseline contracts):** the owner specified the contracts and Claude wrote them, with some early drafting in Antigravity. They were reviewed with DeepSeek, and some research was done in Gemini. These three were not used for the post-baseline work.
 
 **Scope:** only work added after the `v0.1-baseline` tag. The baseline contracts, tests and docs are unchanged by this hackathon work.
 
