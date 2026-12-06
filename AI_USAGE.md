@@ -2,7 +2,7 @@
 
 This file records where AI tools were used during the Agentic Markets hackathon (December 2026), as the event rules require.
 
-**Tool:** Claude (Anthropic), used as a coding and documentation assistant.
+**Tools:** Claude (Anthropic) was the main coding and documentation assistant. Earlier drafting used Antigravity. DeepSeek was used to review code and Gemini for research. The idea, the scope and the roadmap are the owner's.
 
 **Scope:** only work added after the `v0.1-baseline` tag. The baseline contracts, tests and docs are unchanged by this hackathon work.
 
@@ -24,9 +24,13 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 | `app/` name search, error messages, interface redesign, confirmation and progress dialogs, wallet menu with disconnect, reputation history, Developers page | Drafted these additions to the front end |
 | `README.md` (live demo, judge guide, costs, layer section, limits), `docs/integration.md` (read and report paths), `docs/evidence.md` | Drafted the documentation added after the baseline |
 | `test/Escrow.test.ts` (two tests for a second reporter) | Drafted the tests showing a non-escrow reporter adding to the same score |
+| `app/` live strip, deals auto-refresh, generated address avatars, member names on deal cards, buyer and seller filter, wallet recovery and "still waiting" dialog | Drafted these additions to the front end |
+| `worker/test/browser.py` | Drafted the browser test that runs the app with a mock wallet |
+| `test/` (all tests) | Drafted with AI and reviewed by the owner (57 passing, 98.97% statement coverage, run on a local Hardhat network) |
 
 ## What the project owner did
 
+- Conceived Imshubs and has specified it since about 2022, with roadmap input from developers in the community Discord
 - Chose the scope, the tracks and the partner prize target
 - Reviews each change before it is kept
 - Creates and funds the test wallet, holds the keys, and runs every deployment from his own machine
@@ -34,7 +38,8 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 - Tested every live flow on Sepolia in his own wallets (profile, name claim, deal, dispute, QR connection, search)
 - Supplied the logo and the WalletConnect project
 - Records the demo video in his own voice
+- Verifies the Sepolia deployment and the live app in his own wallets
 
 ## Prompts and planning
 
-No spec-driven framework is used. Planning notes are kept in a separate document and can be shared on request.
+No spec-driven framework is used. Planning notes are kept in a separate document and can be shared on request. The in-product agents are rule-based code, not AI models.
