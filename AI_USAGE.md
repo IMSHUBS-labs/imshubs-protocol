@@ -32,7 +32,7 @@ This file records where AI tools were used during the Agentic Markets hackathon 
 
 ## What the project owner did
 
-- Conceived Imshubs and has specified it since about 2022, with roadmap input from developers in the community Discord
+- Conceived Imshubs and has specified it since about 2022, with roadmap and contract design input from developers in the community Discord (for example the `contextHash` event design and the off-chain history path)
 - Chose the scope, the tracks and the partner prize target
 - Reviews each change before it is kept
 - Creates and funds the test wallet, holds the keys, and runs every deployment from his own machine
