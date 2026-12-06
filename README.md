@@ -47,7 +47,7 @@ The demo shows a supplier completing a deal on a supplier marketplace, then a se
 
 - App: https://imshubs-app.pages.dev
 - Server: https://imshubs-worker.hotechy2020.workers.dev (`/health` should answer `{"ok":true}`)
-- Contracts on Sepolia: `Profile` [0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067](https://sepolia.etherscan.io/address/0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067), `Reputation` [0x60523056074eB675eE02C204983Df84f5853bC5E](https://sepolia.etherscan.io/address/0x60523056074eB675eE02C204983Df84f5853bC5E), `Escrow` [0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b](https://sepolia.etherscan.io/address/0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b)
+- Contracts on Sepolia: `Profile` [0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067](https://sepolia.etherscan.io/address/0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067), `Reputation` [0x60523056074eB675eE02C204983Df84f5853bC5E](https://sepolia.etherscan.io/address/0x60523056074eB675eE02C204983Df84f5853bC5E), `Escrow` [0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b](https://sepolia.etherscan.io/address/0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b) All three are source-verified on Sepolia Etherscan.
 - ENS parent name: `imshubs.eth` on Sepolia
 
 Everyone who signs up gets a name of the form `username.imshubs.eth`. The name resolves to the member's wallet, and its text records carry an agent description, the role, and the addresses of the three contracts. A platform that has never seen the member can resolve the name, read the score from the `Reputation` contract, and decide how much to trust them.
