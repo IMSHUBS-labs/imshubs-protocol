@@ -223,8 +223,8 @@ async function resolveIdentity(input) {
   if (isAddress(value)) return { address: getAddress(value), name: null };
   const name = normalize(value.includes(".") ? value : `${value}.${cfg.ensParent}`);
   const [text, addr] = await Promise.all([
-    pub.getEnsText({ name, key: "imshubs.address" }).catch(() => null),
-    pub.getEnsAddress({ name }).catch(() => null),
+    pub.getEnsText({ name, key: "imshubs.address" }).catch((e) => { console.warn("ENS text lookup failed", name, e?.shortMessage || e?.message); return null; }),
+    pub.getEnsAddress({ name }).catch((e) => { console.warn("ENS address lookup failed", name, e?.shortMessage || e?.message); return null; }),
   ]);
   const address = text || addr;
   if (!address) throw new Error(`${name} does not resolve to an address`);
