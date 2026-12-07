@@ -18,7 +18,7 @@ The app has two parts. Neither one can move user funds.
    cd worker
    npm install
    npx wrangler login
-   npx wrangler kv namespace create STORE      # paste the printed id into wrangler.toml
+   npx wrangler kv namespace create STORE      # paste the printed id into wrangler.toml (the demo's own id is already committed)
    npx wrangler secret put SEPOLIA_RPC_URL
    npx wrangler secret put PLATFORM_KEY
    npx wrangler secret put ENS_KEY

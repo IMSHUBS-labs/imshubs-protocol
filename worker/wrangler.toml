@@ -2,11 +2,12 @@ name = "imshubs-worker"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
-# Create the namespace once with: npx wrangler kv namespace create STORE
-# then paste the id it prints below.
+# The namespace id is a label, not a credential: it cannot be used without the owner's Cloudflare login.
+# To use another account, create a namespace with: npx wrangler kv namespace create STORE
+# and replace the id below with the one it prints.
 [[kv_namespaces]]
 binding = "STORE"
-id = "REPLACE_WITH_KV_ID"
+id = "ec740416587c4bf4bd09b89aa9e3eb61"
 
 [vars]
 ALLOWED_ORIGIN = "*"
