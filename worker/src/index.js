@@ -47,8 +47,14 @@ const json = (env, data, status = 200) =>
     status, headers: { "content-type": "application/json", ...cors(env) },
   });
 
+// ENS redeployed ENSv2 on Sepolia on 7 Dec 2026; our names live on the previous deployment.
+const PREVIOUS_ENS_UNIVERSAL_RESOLVER = "0x24e1d8e068620b647ca097f961a61055f4f42d72";
+
 function chainFor(env) {
-  if (!env.CHAIN_ID || env.CHAIN_ID === "11155111") return sepolia;
+  if (!env.CHAIN_ID || env.CHAIN_ID === "11155111") {
+    const address = env.ENS_UNIVERSAL_RESOLVER || PREVIOUS_ENS_UNIVERSAL_RESOLVER;
+    return { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver: { ...sepolia.contracts?.ensUniversalResolver, address } } };
+  }
   return defineChain({
     id: Number(env.CHAIN_ID), name: "local", nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
     rpcUrls: { default: { http: [env.SEPOLIA_RPC_URL] } },

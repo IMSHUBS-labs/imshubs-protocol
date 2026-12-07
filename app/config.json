@@ -4,6 +4,7 @@
   "workerUrl": "https://imshubs-worker.hotechy2020.workers.dev",
   "walletConnectProjectId": "8dc7c729fd5339247a6471636759bc0d",
   "ensParent": "imshubs.eth",
+  "ensUniversalResolver": "0x24e1d8e068620b647ca097f961a61055f4f42d72",
   "profile": "0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067",
   "reputation": "0x60523056074eB675eE02C204983Df84f5853bC5E",
   "escrow": "0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b",

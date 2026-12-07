@@ -115,6 +115,16 @@ This is an early MVP.
 - The server holds a platform key and an ENS key. Neither can move a user's funds, but a stolen platform key could open deals and settle disputes on that platform. A production platform would use its own key management.
 - ENS agent registration through ERC-8004 (ENSIP-25) is not implemented.
 
+## Changes after the submission deadline
+
+The contracts and the protocol logic have not changed since the `v0.1-baseline` tag. After the 6 Dec 2026 submission deadline there were three small changes to the demo app, each only about keeping the live demo working:
+
+1. App reads fall over to backup RPC endpoints when the main one fails.
+2. ENS lookup failures are logged to the browser console instead of being ignored.
+3. ENS lookups use the previous ENSv2 Universal Resolver (`0x24e1d8e068620b647ca097f961a61055f4f42d72`). On 7 Dec 2026 the ENS team redeployed ENSv2 on Sepolia, which left names registered during the hackathon on the previous deployment, where they no longer resolve through the default resolver. The names and records themselves were not changed.
+
+Planned for later: register the names and records again on the new ENSv2 deployment.
+
 More detail in [docs/architecture.md](docs/architecture.md).
 
 ## Contributing

@@ -53,7 +53,12 @@ const failover = custom({
     throw last;
   },
 });
-const pub = createPublicClient({ chain: sepolia, transport: failover });
+// ENS redeployed ENSv2 on Sepolia on 7 Dec 2026. Our names live on the previous deployment,
+// so ENS lookups go through the previous Universal Resolver (set in config.json).
+const ensChain = cfg.ensUniversalResolver
+  ? { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver: { ...sepolia.contracts?.ensUniversalResolver, address: cfg.ensUniversalResolver } } }
+  : sepolia;
+const pub = createPublicClient({ chain: ensChain, transport: failover });
 let provider = null, wallet = null, account = null, myName = null;
 
 // ---------- messages ----------
