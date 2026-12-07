@@ -36,7 +36,24 @@ const escrowAbi = parseAbi([
   "function pendingWithdrawals(address) view returns (uint256)",
 ]);
 
-const pub = createPublicClient({ chain: sepolia, transport: http(cfg.rpc) });
+// Reads try each RPC in turn. Only network, timeout and rate-limit failures move to the next one;
+// an answer from the chain (including a revert) is returned as it is.
+const rpcUrls = [cfg.rpc, ...(cfg.rpcFallbacks || [])];
+const rpcTransports = rpcUrls.map((u) => http(u)({ chain: sepolia, retryCount: 0, timeout: 8000 }));
+const failover = custom({
+  async request(args) {
+    let last;
+    for (const t of rpcTransports) {
+      try { return await t.request(args); }
+      catch (e) {
+        if (e?.name === "RpcRequestError" || e?.name === "ContractFunctionRevertedError") throw e;
+        last = e;
+      }
+    }
+    throw last;
+  },
+});
+const pub = createPublicClient({ chain: sepolia, transport: failover });
 let provider = null, wallet = null, account = null, myName = null;
 
 // ---------- messages ----------
