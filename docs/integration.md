@@ -62,7 +62,7 @@ Your platform opens the deal. The buyer and the seller do everything else from t
 await escrow.write.createEscrow([buyer, seller, amountInWei, termsHash, deliverySeconds, releaseSeconds]);
 ```
 
-- `termsHash`: hash of the agreed terms. Include something random, so it is unique and cannot be guessed. Keep the terms, and give both sides a copy.
+- `termsHash`: hash of the agreed terms. Say what counts as done and what proof is needed, because that is all an arbiter can judge. Put the hash of your own policy in the terms too, so both sides can prove which version they accepted. `app/policy.js` shows one way. Include something random, so it is unique and cannot be guessed. Keep the terms, and give both sides a copy.
 - `deliverySeconds`: how long the seller has to deliver after payment. From 1 hour to 90 days.
 - `releaseSeconds`: how long the buyer has to check after delivery. The same limits apply.
 

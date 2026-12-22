@@ -1,51 +1,25 @@
 import {
-  createPublicClient, createWalletClient, custom, http, parseAbi, parseEther, formatEther, isAddress, getAddress,
-  keccak256, toBytes, toHex, sepolia, normalize,
+  createWalletClient, custom, parseAbi, parseEther, formatEther, isAddress, getAddress, keccak256, toBytes, toHex, sepolia, normalize,
 } from "./vendor/viem.js";
-import { ESCROW_ABI, OUTCOMES, PROFILE_ABI, REPUTATION_ABI, STATES } from "./abi.js";
-import { canonicalDelivery, canonicalTerms, evaluateDelivery } from "./policy.js";
+import { ESCROW_ABI, PROFILE_ABI, STATES } from "./abi.js";
+import { eventOf, openChain } from "./chain.js";
+import { LIMITS, canonicalDelivery, canonicalTerms, evaluateDelivery, termsProblem } from "./policy.js";
 import { REQUEST_LIFETIME_SECONDS, claimMessage, dealMessage } from "./messages.js";
 import { contractReason } from "./errors.js";
+import { PLATFORM_POLICY, canonicalPolicy } from "./platform-policy.js";
 import { ENS_KEYS, USERNAME_HELP, isUsername } from "./rules.js";
+import { TEMPLATES } from "./templates.js";
+import { avatarHtml, esc, plural, scan, short, timeline, txLink } from "./view.js";
 
 const cfg = await (await fetch("config.json", { cache: "no-store" })).json();
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const short = (a) => `${a.slice(0, 6)}...${a.slice(-4)}`;
-const scan = (kind, v) => `https://sepolia.etherscan.io/${kind}/${v}`;
-const txLink = (h) => `<a href="${scan("tx", esc(h))}" target="_blank" rel="noopener">View transaction</a>`;
 const eth = (wei) => `${Number(formatEther(BigInt(wei))).toLocaleString(undefined, { maximumFractionDigits: 6 })} ETH`;
-const plural = (n, one, many = `${one}s`) => `${n} ${Number(n) === 1 ? one : many}`;
 
-const profileAbi = parseAbi(PROFILE_ABI), repAbi = parseAbi(REPUTATION_ABI), escrowAbi = parseAbi(ESCROW_ABI);
-const eventOf = (abi, name) => abi.find((x) => x.type === "event" && x.name === name);
-
-// Reads try each RPC in turn. Only network, timeout and rate-limit failures move to the next one;
-// an answer from the chain (including a revert) is returned as it is.
-const rpcUrls = [cfg.rpc, ...(cfg.rpcFallbacks || [])];
-const rpcTransports = rpcUrls.map((u) => http(u)({ chain: sepolia, retryCount: 0, timeout: 8000 }));
-const failover = custom({
-  async request(args) {
-    let last;
-    for (const t of rpcTransports) {
-      try { return await t.request(args); }
-      catch (e) {
-        if (e?.name === "RpcRequestError" || e?.name === "ContractFunctionRevertedError") throw e;
-        last = e;
-      }
-    }
-    throw last;
-  },
-});
-// ENS redeployed ENSv2 on Sepolia on 7 Dec 2026. Our names live on the previous deployment,
-// so ENS lookups go through the previous Universal Resolver (set in config.json).
-const ensChain = cfg.ensUniversalResolver
-  ? { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver: { ...sepolia.contracts?.ensUniversalResolver, address: cfg.ensUniversalResolver } } }
-  : sepolia;
-const pub = createPublicClient({ chain: ensChain, transport: failover });
+const profileAbi = parseAbi(PROFILE_ABI), escrowAbi = parseAbi(ESCROW_ABI);
+const { pub, findLogs, openRegistry } = openChain(cfg);
+const { read: readReputation, standing: readStanding, history } = openRegistry(cfg.reputation);
 const readEscrow = (functionName, args = []) => pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName, args });
 const readProfile = (functionName, args) => pub.readContract({ address: cfg.profile, abi: profileAbi, functionName, args });
-const readReputation = (functionName, args = []) => pub.readContract({ address: cfg.reputation, abi: repAbi, functionName, args });
 let provider = null, wallet = null, account = null, myName = null;
 
 // ---------- messages ----------
@@ -233,11 +207,6 @@ async function resolveIdentity(input) {
   throw new Error(`${name} does not belong to an Imshubs member`);
 }
 const usernameOf = async (address) => ((await readProfile("hasProfile", [address])) ? (await readProfile("getProfile", [address])).username : "");
-const readStanding = async (address) => {
-  const [score, record] = await Promise.all([readReputation("getReputation", [address]), readReputation("getRecord", [address])]);
-  const losses = record.disputesLost + record.defaulted;
-  return { score, record, losses, outcomes: record.completed + record.disputesWon + losses };
-};
 const standingLine = ({ record, losses }) => `${record.completed} completed, ${losses} lost or not delivered, ${plural(record.counterparties, "partner")}`;
 
 // What each outcome is worth comes from the contract.
@@ -247,46 +216,6 @@ const points = Promise.all(["COMPLETED_POINTS", "DISPUTE_WON_POINTS", "LOSS_POIN
 let STATEMENT_LIMIT = "";
 readEscrow("MAX_STATEMENT_LENGTH").then((n) => (STATEMENT_LIMIT = Number(n))).catch(() => {});
 
-// Finds past events. Public endpoints limit how far one request can look, so it falls back to windows.
-const LOG_WINDOW = 10000n, LOOKBACK = 150000n;
-async function findLogs({ address, event, args, max = Infinity }) {
-  const latest = await pub.getBlockNumber({ cacheTime: 0 });
-  const floor = cfg.deployBlock ? BigInt(cfg.deployBlock) : latest > LOOKBACK ? latest - LOOKBACK : 0n;
-  try { return (await pub.getLogs({ address, event, args, fromBlock: floor, toBlock: "latest" })).slice(-max); }
-  catch {
-    let logs = [];
-    for (let to = latest; to >= floor && logs.length < max; to -= LOG_WINDOW) {
-      const from = to - LOG_WINDOW + 1n > floor ? to - LOG_WINDOW + 1n : floor;
-      logs = (await pub.getLogs({ address, event, args, fromBlock: from, toBlock: to })).concat(logs);
-      if (from === 0n) break;
-    }
-    return logs.slice(-max);
-  }
-}
-
-const platformNames = {};
-async function history(address, max = 8) {
-  const logs = (await findLogs({ address: cfg.reputation, event: eventOf(repAbi, "ReputationUpdated"), args: { user: address }, max })).reverse();
-  return Promise.all(logs.map(async (l) => {
-    const p = l.args.platform;
-    platformNames[p] ??= readReputation("platformName", [p]).then((n) => n || short(p)).catch(() => short(p));
-    const [block, platform] = await Promise.all([pub.getBlock({ blockNumber: l.blockNumber }).catch(() => null), platformNames[p]]);
-    return { outcome: OUTCOMES[l.args.outcome], score: l.args.newScore, platform, time: block ? new Date(Number(block.timestamp) * 1000) : null, tx: l.transactionHash };
-  }));
-}
-const OUTCOME_TEXT = {
-  Completed: ["Deal completed", true], DisputeWon: ["Won a dispute", true],
-  DisputeLost: ["Lost a dispute", false], Defaulted: ["Did not deliver in time", false],
-};
-function timeline(items) {
-  if (!items.length) return `<p class="hint">No outcomes yet. A record grows as deals settle.</p>`;
-  return `<ul class="timeline">${items.map((h) => {
-    const [text, good] = OUTCOME_TEXT[h.outcome];
-    return `<li><span class="delta ${good ? "up" : "down"}">${good ? "+" : "−"}</span>
-    <div>${esc(text)}<small>${esc(h.platform)}${h.time ? ` · ${esc(h.time.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }))}` : ""}</small></div>
-    <a href="${scan("tx", esc(h.tx))}" target="_blank" rel="noopener" title="View on Etherscan">score ${esc(h.score)}</a></li>`;
-  }).join("")}</ul>`;
-}
 const skeleton = () => `<div class="card profile"><div class="profile-top"><div class="avatar lg skel"></div><div class="grow"><div class="skel skel-line w40"></div><div class="skel skel-line w60"></div></div><div class="skel skel-big"></div></div><div class="profile-body"><div><div class="skel skel-line"></div><div class="skel skel-line w60"></div><div class="skel skel-line"></div></div><div><div class="skel skel-line"></div><div class="skel skel-line w40"></div></div></div></div>`;
 
 const isDemo = (name) => cfg.demoMembers.includes(name);
@@ -332,6 +261,7 @@ async function showProfile(input) {
 
 // ---------- discover ----------
 const stats = { members: 0, outcomes: 0 };
+let heroName = null; // the first demo account, so the example at the top is always the same one
 function memberCard(name, into) {
   const el = document.createElement("div");
   el.className = "card member";
@@ -341,7 +271,7 @@ function memberCard(name, into) {
     const standing = await readStanding(address);
     if (into === $("directory")) {
       stats.outcomes += standing.outcomes; $("st-outcomes").textContent = stats.outcomes.toString();
-      if ($("hero-card").hidden) heroCard(name, address, standing);
+      if (name === heroName) heroCard(name, address, standing);
     }
     el.innerHTML = `<div class="who">${avatarHtml(address, name)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small>${demoChip(name)}</div></div>
       <div class="metric"><b class="score">${esc(standing.score)}</b><span>${esc(standingLine(standing))}</span></div>
@@ -352,29 +282,13 @@ function memberCard(name, into) {
 
 // The hero shows one member exactly as any platform would read them: live from the chain.
 function heroCard(name, address, standing) {
-  $("hero-card").innerHTML = `<div class="cap"><span>How any platform sees a member</span><i>live</i></div>
+  $("hero-card").innerHTML = `<div class="cap"><span>What any platform reads</span><i>live</i></div>
     <div class="who">${avatarHtml(address, name, true)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small>${demoChip(name)}</div></div>
     <div class="metric" style="margin-top:.8rem"><b class="score">${esc(standing.score)}</b><span>portable score</span></div>
     ${recordTable(standing)}`;
   $("hero-card").hidden = false;
   $("hero-card").onclick = () => { $("q").value = name; busy(null, () => showProfile(name)); };
   $("hero-card").style.cursor = "pointer";
-}
-
-// Each address gets its own pattern, the same on every page and every platform: no upload, no photo.
-function avatarHtml(address, fallback = "?", lg = false) {
-  const a = String(address || "").toLowerCase();
-  if (!/^0x[0-9a-f]{40}$/.test(a)) return `<div class="avatar${lg ? " lg" : ""}">${esc(String(fallback)[0] || "?")}</div>`;
-  const h = a.slice(2), n = (i) => parseInt(h.slice(i, i + 2), 16);
-  const h1 = Math.round(n(0) / 255 * 360), h2 = (h1 + 40 + Math.round(n(2) / 255 * 120)) % 360;
-  let cells = "";
-  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) {
-    if (n(4 + (y * 3 + x) * 2) % 2) {
-      cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
-      if (x < 2) cells += `<rect x="${4 - x}" y="${y}" width="1" height="1"/>`;
-    }
-  }
-  return `<div class="avatar idn${lg ? " lg" : ""}" style="background:linear-gradient(135deg,hsl(${h1} 70% 55%),hsl(${h2} 70% 45%))" aria-hidden="true"><svg viewBox="-1 -1 7 7" fill="rgba(255,255,255,.85)" shape-rendering="crispEdges">${cells}</svg></div>`;
 }
 
 // Wallet to member name, for deal cards. "verified" means the ENS record points back to the wallet.
@@ -446,6 +360,7 @@ async function renderDirectory() {
   box.innerHTML = "";
   const names = await allNames();
   stats.members = names.length; stats.outcomes = 0;
+  heroName = names[0] ?? null;
   $("st-members").textContent = String(names.length);
   $("st-outcomes").textContent = names.length ? "0" : "-";
   if (!names.length) { box.innerHTML = `<p class="hint">No members yet. Be the first: create a profile.</p>`; return; }
@@ -554,26 +469,82 @@ $("claim-btn").onclick = (e) => busy(e.target, async () => {
   });
 });
 
-// Live check of the seller field: shows who the name really points to before the buyer opens a deal.
-let sellerTimer = null, sellerSeq = 0;
-async function checkSeller() {
-  const box = $("d-seller-check"), raw = $("d-seller").value.trim(), seq = ++sellerSeq;
-  const show = (cls, html) => { if (seq === sellerSeq) { box.className = `seller-check ${cls}`; box.innerHTML = html; } };
+// ---------- new deal form ----------
+// Either side can write the offer. `replacing` is an open deal these terms change.
+let myRole = "buyer", replacing = null;
+const otherRole = () => (myRole === "buyer" ? "seller" : "buyer");
+function setRole(role) {
+  myRole = role;
+  document.querySelectorAll("#d-role button").forEach((b) => { b.classList.toggle("on", b.dataset.role === role); b.setAttribute("aria-pressed", String(b.dataset.role === role)); });
+  $("d-other-label").textContent = role === "buyer" ? "Seller" : "Buyer";
+  $("d-role-hint").textContent = role === "buyer"
+    ? "You ask for the work. The seller has to accept before you pay."
+    : "You offer the work. The buyer agrees by paying into the escrow.";
+  $("d-open").textContent = role === "buyer" ? "Send request to the seller" : "Send offer to the buyer";
+  checkOther();
+}
+document.querySelectorAll("#d-role button").forEach((b) => (b.onclick = () => setRole(b.dataset.role)));
+
+const PARTS = { item: "d-item", doneWhen: "d-done", proof: "d-proof", revisions: "d-rev", quantity: "d-qty", maxDays: "d-days" };
+const WRITTEN = ["item", "doneWhen", "proof"];
+const fillTerms = (t) => { for (const [part, id] of Object.entries(PARTS)) $(id).value = t[part] ?? ""; };
+$("d-template").innerHTML = TEMPLATES.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+$("d-template").onchange = (e) => { fillTerms(TEMPLATES.find((t) => t.id === e.target.value)); selectBlank(); };
+for (const part of WRITTEN) $(PARTS[part]).maxLength = LIMITS[part];
+// Moves the person to the next [blank] that still needs an answer.
+function selectBlank() {
+  for (const part of WRITTEN) {
+    const box = $(PARTS[part]), found = /\[[^\]]*\]/.exec(box.value);
+    if (found) { box.focus(); box.setSelectionRange(found.index, found.index + found[0].length); return; }
+  }
+}
+
+const hashOf = (text) => keccak256(toBytes(text));
+const policyHash = hashOf(canonicalPolicy(PLATFORM_POLICY));
+async function showPolicy(hash) {
+  // The text is shown only if it matches the fingerprint in the deal.
+  const policy = hash === policyHash ? PLATFORM_POLICY : await api(`/policy/${hash}`);
+  if (hashOf(canonicalPolicy(policy)) !== hash) throw new Error("This policy text does not match the deal");
+  await dialog({ title: `${policy.platform} policy, version ${policy.version}`, what: `<span class="policy">${esc(policy.text)}</span>`, rows: [["Fingerprint", `<span class="mono">${esc(hash)}</span>`]], steps: [], confirm: "Done" });
+  $("modal").hidden = true;
+}
+$("d-policy").textContent = `Read the ${PLATFORM_POLICY.platform} policy (version ${PLATFORM_POLICY.version})`;
+$("d-policy").onclick = () => busy(null, () => showPolicy(policyHash));
+
+function stopReplacing() { replacing = null; $("d-replacing").hidden = true; }
+$("d-replacing-stop").onclick = stopReplacing;
+function suggestChanges(d, role, otherName) {
+  $("d-other").value = otherName || (role === "buyer" ? d.seller : d.buyer);
+  setRole(role);
+  $("d-template").value = "blank";
+  fillTerms(d.terms);
+  $("d-amt").value = formatEther(d.amount);
+  replacing = d.id;
+  $("d-replacing-id").textContent = `#${d.id}`;
+  $("d-replacing").hidden = false;
+  $("newdeal").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// Live check of the other side: shows who the name really points to before a deal is opened.
+let otherTimer = null, otherSeq = 0;
+async function checkOther() {
+  const box = $("d-other-check"), raw = $("d-other").value.trim(), seq = ++otherSeq;
+  const show = (cls, html) => { if (seq === otherSeq) { box.className = `seller-check ${cls}`; box.innerHTML = html; } };
   if (!raw) return show("", "");
-  show("", `<span class="muted">Checking this seller...</span>`);
+  show("", `<span class="muted">Checking this ${otherRole()}...</span>`);
   try {
     const { address, name } = await resolveIdentity(raw);
     const [standing, username] = await Promise.all([readStanding(address), usernameOf(address)]);
     const line = `Score <b>${esc(standing.score)}</b>: ${esc(standingLine(standing))}.`;
     const wallet = `<code>${esc(short(address))}</code>`;
     if (name && username && name.split(".")[0] === username) show("good", `<b>Verified member.</b> ${esc(name)} belongs to wallet ${wallet}. ${line}`);
-    else if (name) show("warn", `<b>Not verified.</b> ${esc(name)} points to ${wallet}, but it is not a matching Imshubs member record. ${line} Check with the seller before you send money.`);
+    else if (name) show("warn", `<b>Not verified.</b> ${esc(name)} points to ${wallet}, but it is not a matching Imshubs member record. ${line} Check with them before you go ahead.`);
     else show(username ? "good" : "warn", username ? `Wallet ${wallet} has the Imshubs profile <b>${esc(username)}</b>. ${line}` : `Wallet ${wallet} has no Imshubs profile yet. ${line}`);
   } catch {
-    show("bad", `<b>No member found</b> for "${esc(raw)}". Check the spelling, or paste the seller's wallet address.`);
+    show("bad", `<b>No member found</b> for "${esc(raw)}". Check the spelling, or paste their wallet address.`);
   }
 }
-$("d-seller").addEventListener("input", () => { clearTimeout(sellerTimer); sellerTimer = setTimeout(checkSeller, 450); });
+$("d-other").addEventListener("input", () => { clearTimeout(otherTimer); otherTimer = setTimeout(checkOther, 450); });
 
 // ---------- deals ----------
 // The limits come from the contract (smallest deal) and the server (largest deal, longest delivery).
@@ -591,30 +562,55 @@ async function renderLimits() {
 const copyKey = (id) => `imshubs.deal.${cfg.escrow.slice(2, 10)}.${id}`;
 const localCopy = (id) => { try { return JSON.parse(localStorage.getItem(copyKey(id))) || {}; } catch { return {}; } };
 const keepCopy = (id, part) => { try { localStorage.setItem(copyKey(id), JSON.stringify({ ...localCopy(id), ...part })); } catch {} };
-const hashOf = (text) => keccak256(toBytes(text));
 const termsMatch = (chain, terms) => Boolean(terms) && hashOf(canonicalTerms(terms)) === chain.termsHash;
 const deliveryMatches = (chain, delivery) => Boolean(delivery) && hashOf(canonicalDelivery(delivery)) === chain.deliveryHash;
 
 $("newdeal").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
   needWallet();
-  const { address: seller, name } = await resolveIdentity($("d-seller").value);
-  const terms = { item: $("d-item").value.trim(), quantity: Number($("d-qty").value), maxDays: Number($("d-days").value), ref: toHex(crypto.getRandomValues(new Uint8Array(8))) };
-  const amountWei = parseEther($("d-amt").value || "0").toString();
-  const body = { buyer: account, seller, amountWei, terms };
-  const standing = await readStanding(seller);
+  const read = (part) => $(PARTS[part]).value.trim();
+  const terms = {
+    item: read("item"), quantity: Number(read("quantity")), maxDays: Number(read("maxDays")), doneWhen: read("doneWhen"), proof: read("proof"),
+    revisions: Number(read("revisions") || 0), offeredBy: myRole, policy: policyHash, replaces: replacing ?? "", ref: toHex(crypto.getRandomValues(new Uint8Array(8))),
+  };
+  const wrong = termsProblem(terms);
+  if (wrong) { selectBlank(); throw new Error(wrong); }
+  const { address: other, name } = await resolveIdentity($("d-other").value);
+  const amountWei = parseEther($("d-amt").value || "0").toString(), selling = myRole === "seller", old = replacing;
+  const body = { buyer: selling ? other : account, seller: selling ? account : other, amountWei, terms };
+  const standing = await readStanding(other), more = selling || old;
   await act({
-    title: "Open a deal",
-    what: "Asks the Imshubs platform to open this deal. Nothing is paid yet. The seller has to accept first, and then you fund it.",
-    rows: [["Seller", `${esc(name || short(seller))} · score <b>${esc(standing.score)}</b><br><small>${esc(standingLine(standing))}</small>`], ["Terms", `${esc(terms.quantity)} x ${esc(terms.item)} within ${esc(terms.maxDays)} days of payment`], ["Amount", eth(amountWei)],
-      ["You sign", "A message only. No transaction"], ["Network fee", FREE], ["Imshubs fee", NOFEE]],
-    steps: ["Sign the deal request in your wallet", "Opening the deal on Sepolia", "Deal open"],
+    title: selling ? "Send this offer" : "Send this request",
+    what: selling ? "Opens a deal with your terms and confirms that you will deliver them. The buyer agrees by paying into the escrow." : "Asks the platform to open this deal. Nothing is paid yet. The seller has to accept first, and then you fund it.",
+    rows: [[selling ? "Buyer" : "Seller", `${esc(name || short(other))} · score <b>${esc(standing.score)}</b><br><small>${esc(standingLine(standing))}</small>`], ["Terms", termsHtml(terms)], ["Amount", eth(amountWei)],
+      ...(old ? [["Replaces", `Deal #${esc(old)}, which is cancelled after this one opens`]] : []),
+      ["You sign", more ? "A message, then a transaction for each wallet step after it" : "A message only. No transaction"],
+      ["Network fee", more ? "Opening is free for you. Each transaction you send has a small network fee" : FREE], ["Imshubs fee", NOFEE]],
+    steps: [selling ? "Sign your offer in your wallet" : "Sign the deal request in your wallet", "Opening the deal on Sepolia",
+      ...(selling ? ["Confirm your offer in your wallet"] : []), ...(old ? [`Cancel deal #${old} in your wallet`] : []), "Deal open"],
+    confirm: selling ? "Send offer" : "Send request",
   }, async (step) => {
-    step(0); Object.assign(body, signedRequest()); body.signature = await wallet.signMessage({ message: dealMessage(body) });
-    step(1); const r = await post("/deal", body); keepCopy(r.id, { terms });
-    step(2); await renderDeals();
-    return `Deal #${esc(r.id)} is open. The seller has to accept it before you can pay. ${txLink(r.tx)}`;
+    let at = 0;
+    const send = async (functionName, id) => {
+      step(++at);
+      const call = { address: cfg.escrow, abi: escrowAbi, functionName, args: [BigInt(id)] };
+      await pub.simulateContract({ ...call, account });
+      const receipt = await pub.waitForTransactionReceipt({ hash: await wallet.writeContract(call) });
+      if (receipt.status !== "success") throw new Error("The transaction did not go through");
+    };
+    step(at); Object.assign(body, signedRequest()); body.signature = await wallet.signMessage({ message: dealMessage(body) });
+    step(++at); const r = await post("/deal", body); keepCopy(r.id, { terms });
+    // From here the deal exists. If a later signature is refused, its card still offers that step.
+    let next = selling ? " The buyer can now pay." : " The seller has to accept it before you can pay.";
+    if (selling) try { await send("acceptDeal", r.id); } catch { next = " You have not confirmed it yet. Use the button on the deal below."; }
+    if (old) try { await send("cancel", old); } catch { next += ` Deal #${esc(old)} is still open. Cancel it below.`; }
+    stopReplacing(); step(++at); await renderDeals();
+    return `Deal #${esc(r.id)} is open.${next} ${txLink(r.tx)}`;
   });
 }); };
+
+// The agreed terms, written the same way everywhere.
+const termsHtml = (t) => `<b>${esc(t.quantity)} x ${esc(t.item)}</b> within ${esc(plural(t.maxDays, "day"))} of payment
+  <span class="term"><i>Done when</i>${esc(t.doneWhen)}</span><span class="term"><i>Proof needed</i>${esc(t.proof)}</span><span class="term"><i>Revisions included</i>${Number(t.revisions) ? esc(t.revisions) : "None"}</span>`;
 
 const STAGES = ["Opened", "Accepted", "Funded", "Delivered", "Settled"];
 const REACHED = { Created: 1, Accepted: 2, Funded: 3, Delivered: 4, Disputed: 4 };
@@ -695,15 +691,15 @@ const fileHash = async (file) => keccak256(new Uint8Array(await file.arrayBuffer
 
 // What each side should know at this step. `ended` means the step's deadline has passed.
 function guidance(d, role, ended, canRule) {
-  const by = `<b>${esc(when(d.deadline))}</b>`;
+  const by = `<b>${esc(when(d.deadline))}</b>`, offered = d.terms?.offeredBy === "seller";
   const lines = {
     Created: {
-      buyer: ended ? "The seller did not accept in time. This offer has expired." : `Waiting for the seller to accept, until ${by}. You pay only after that.`,
-      seller: ended ? "This offer has expired." : `Read the terms and the arbiter above. Accepting means you agree to deliver on time. Open until ${by}.`,
+      buyer: ended ? "The seller did not accept in time. This offer has expired." : offered ? `The seller wrote this offer and still has to confirm it, until ${by}. You pay only after that.` : `Waiting for the seller to accept, until ${by}. You pay only after that.`,
+      seller: ended ? "This offer has expired." : offered ? `This is your offer. Confirm it before ${by} so the buyer can pay.` : `Read the terms and the arbiter above. Accepting means you agree to deliver on time. Open until ${by}.`,
     },
     Accepted: {
-      buyer: ended ? "This offer has expired." : `The seller accepted. Fund the escrow before ${by} to start the delivery time.`,
-      seller: ended ? "The buyer did not pay in time. This offer has expired." : `You accepted. Do not start until the buyer has funded the escrow. They have until ${by}.`,
+      buyer: ended ? "This offer has expired." : offered ? `The seller sent you this offer. Read the terms and the arbiter above. Paying before ${by} means you agree to them.` : `The seller accepted. Fund the escrow before ${by} to start the delivery time.`,
+      seller: ended ? "The buyer did not pay in time. This offer has expired." : `You agreed to this deal. Do not start until the buyer has funded the escrow. They have until ${by}.`,
     },
     Funded: {
       buyer: ended ? "The seller did not deliver in time. You can take all your money back." : `The seller has until ${by} to deliver. If they do not, you can take all your money back.`,
@@ -775,6 +771,7 @@ const sendTx = async (spec, functionName, args, { value, after } = {}) => {
     });
 };
 
+const ADVICE = { release: "release", dispute: "dispute", ask: "ask the seller for proof", wait: "wait" };
 async function dealCard(d, { role, ended, canRule, pts }) {
   const id = BigInt(d.id), amount = eth(d.amount), holding = ["Funded", "Delivered", "Disputed"].includes(d.state);
   const [buyer, seller, arbiter] = await Promise.all([d.buyer, d.seller, d.arbiter].map(nameFor));
@@ -789,16 +786,19 @@ async function dealCard(d, { role, ended, canRule, pts }) {
   el.dataset.deal = d.id;
   el.innerHTML = `<div class="deal-head"><strong>Deal #${esc(d.id)}</strong> <span class="tag ${esc(d.state)}">${esc(STATE_TEXT[d.state] || d.state)}</span><small>${role === "arbiter" ? "you are the arbiter" : `you are the ${role}`}</small></div>
     ${track(d.state)}
-    <dl><dt>Terms</dt><dd>${d.terms ? `${esc(d.terms.quantity)} x ${esc(d.terms.item)} within ${esc(d.terms.maxDays)} days of payment` : `Not available right now. Ask the other side for their copy. Hash on-chain: <span class="mono">${esc(short(d.termsHash))}</span>`}</dd>
+    <dl><dt>Terms</dt><dd>${d.terms ? termsHtml(d.terms) : `Not available right now. Ask the other side for their copy. Hash on-chain: <span class="mono">${esc(short(d.termsHash))}</span>`}</dd>
+    ${d.terms?.policy ? `<dt>Platform policy</dt><dd><button type="button" class="textlink v-policy">Read the version both sides accept</button></dd>` : ""}
+    ${d.terms?.replaces ? `<dt>Replaces</dt><dd>Deal #${esc(d.terms.replaces)}</dd>` : ""}
     <dt>Amount</dt><dd>${holding ? `<b>${amount}</b> held in escrow. <a href="${scan("address", esc(cfg.escrow))}" target="_blank" rel="noopener">Verify on Etherscan</a>` : amount}</dd>
     <dt>Buyer</dt><dd>${person(d.buyer, buyer)}</dd><dt>Seller</dt><dd>${person(d.seller, seller)}</dd>
     <dt>Arbiter</dt><dd>${person(d.arbiter, arbiter)}<small class="muted block">Rules only if the buyer disputes the delivery.</small></dd>
-    ${BigInt(d.deliveryHash) !== 0n ? `<dt>Seller reports</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)}${d.delivery.fileHash ? `<small class="muted block">File fingerprint <span class="mono">${esc(short(d.delivery.fileHash))}</span></small>` : ""}` : "Marked as delivered. The details are not available right now."}</dd>` : ""}</dl>
+    ${BigInt(d.deliveryHash) !== 0n ? `<dt>Seller reports</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)}${d.delivery.fileHash ? `<small class="muted block">File fingerprint <span class="mono">${esc(short(d.delivery.fileHash))}</span></small>` : ""}${d.delivery.note ? `<span class="term"><i>Proof given</i>${esc(d.delivery.note)}</span>` : ""}` : "Marked as delivered. The details are not available right now."}</dd>` : ""}</dl>
     ${said ? `<div class="statements"><div><b>Buyer says</b><p>${esc(said.reason || "No reason given.")}</p></div><div><b>Seller says</b><p>${esc(said.answer || (d.responded ? "Answer could not be loaded." : "No answer yet."))}</p></div></div>` : ""}
-    ${advice ? `<div class="agent"><b>Buyer agent check</b><p>Suggests: <b class="${advice.action === "release" ? "ok" : "bad"}">${esc(advice.action)}</b>, because ${esc(advice.reasons.join("; "))}.</p><small class="hint">It only compares the terms with what the seller typed. It cannot see what you received, so check before you decide.</small></div>` : ""}
+    ${advice ? `<div class="agent"><b>Buyer agent check</b><p>Suggests: <b class="${advice.action === "release" ? "ok" : "bad"}">${esc(ADVICE[advice.action])}</b>, because ${esc(advice.reasons.join("; "))}.</p><small class="hint">It only compares the terms with what the seller typed. It cannot see what you received, so check before you decide.</small></div>` : ""}
     <p class="hint guide">${guidance(d, role, ended, canRule)}</p>
     <div class="extra"></div><div class="actions"></div>`;
 
+  if (d.terms?.policy) el.querySelector(".v-policy").onclick = () => busy(null, () => showPolicy(d.terms.policy));
   const actions = el.querySelector(".actions"), extra = el.querySelector(".extra");
   const add = (label, cls, work) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls; b.onclick = () => busy(b, async () => { await work(); }); actions.append(b); };
   const field = (html) => { const f = document.createElement("div"); f.className = "deliver"; f.innerHTML = html; extra.append(f); return f; };
@@ -807,26 +807,31 @@ async function dealCard(d, { role, ended, canRule, pts }) {
 
   // Before any money moves
   if (["Created", "Accepted"].includes(d.state)) {
-    if (!ended && role === "seller" && d.state === "Created") add("Accept deal", "", () => sendTx({
-      title: "Accept this deal", what: "You agree to the terms, the delivery time and the arbiter named on this deal. The buyer can pay once you accept.",
+    const writer = d.terms?.offeredBy ?? "buyer";
+    if (!ended && role === "seller" && d.state === "Created") add(writer === "seller" ? "Confirm my offer" : "Accept deal", "", () => sendTx({
+      title: writer === "seller" ? "Confirm your offer" : "Accept this deal", what: "You agree to the terms, the delivery time and the arbiter named on this deal. The buyer can pay once you accept.",
       rows: [["You will receive", `<b>${amount}</b> when the buyer releases`], ["If you do not deliver in time", `The buyer is refunded and it counts against your record${loss}`]], doneStep: "Accepted" }, "acceptDeal", [id]));
     if (!ended && role === "buyer" && d.state === "Accepted") add(`Fund ${amount} into escrow`, "", () => sendTx({
-      title: "Fund the escrow", what: "Moves the deal amount from your wallet into the escrow contract. The contract holds it, not Imshubs and not the seller.",
+      title: "Fund the escrow", what: "You agree to the terms and the arbiter on this deal. The amount moves from your wallet into the escrow contract, which holds it until the deal ends. Imshubs does not hold it, and neither does the seller.",
       rows: [["Amount moved", `<b>${amount}</b> into the escrow contract`]], doneStep: "Funded" }, "fundEscrow", [id], { value: d.amount }));
-    const label = ended ? "Clear expired offer" : role === "seller" && d.state === "Created" ? "Decline" : "Cancel deal";
+    if (!ended && d.terms) add("Suggest changes", "alt", async () => suggestChanges(d, role, (role === "buyer" ? seller : buyer)?.name));
+    const label = ended ? "Clear expired offer" : role !== writer && !(role === "seller" && d.state === "Accepted") ? "Decline" : "Cancel deal";
     add(label, "alt", () => sendTx({ title: label, what: "Closes this deal. No money has moved, and nobody's record changes.", rows: [["Funds", "None"]], doneStep: "Cancelled" }, "cancel", [id]));
   }
 
   // Seller delivers
   if (role === "seller" && d.state === "Funded" && !ended) {
     const f = field(`<div class="row"><label>Item delivered<input class="v-item" value="${esc(d.terms?.item)}"></label><label>Quantity<input class="v-qty" type="number" min="0" step="any" placeholder="${esc(d.terms?.quantity)}"></label></div>
-      <label>File you delivered (optional)<input class="v-file" type="file"></label><small class="hint">The file stays on your device. Only its fingerprint is recorded, so the buyer can check they got the same file. Send the file to the buyer yourself.</small>`);
+      ${d.terms?.proof ? `<p class="hint">The terms ask for this proof: <b>${esc(d.terms.proof)}</b></p>` : ""}
+      <label>File you delivered<input class="v-file" type="file"></label><small class="hint">The file stays on your device. Only its fingerprint is recorded, so the buyer can check they got the same file. Send the file to the buyer yourself.</small>
+      <label class="after-hint">Other proof, such as a link or tracking number<input class="v-note" maxlength="${LIMITS.note}"></label><small class="hint">This is public. Do not include private details.</small>`);
     add("Mark as delivered", "", async () => {
-      const item = f.querySelector(".v-item").value.trim(), quantity = Number(f.querySelector(".v-qty").value), file = f.querySelector(".v-file").files[0];
+      const item = f.querySelector(".v-item").value.trim(), quantity = Number(f.querySelector(".v-qty").value), file = f.querySelector(".v-file").files[0], note = f.querySelector(".v-note").value.trim();
       if (!item || !(quantity > 0)) throw new Error("Enter what you delivered and how many");
-      const delivery = { item, quantity, fileHash: file ? await fileHash(file) : "" };
+      if (d.terms?.proof && !file && !note) throw new Error("Add the proof the terms ask for: a file, a link or a number");
+      const delivery = { item, quantity, note, fileHash: file ? await fileHash(file) : "" };
       await sendTx({ title: "Mark as delivered", what: "Records on-chain that you have delivered, and starts the buyer's checking time.",
-        rows: [["Delivered", `${esc(quantity)} x ${esc(item)}`], ["File", file ? esc(file.name) : "None"]], doneStep: "Marked as delivered" },
+        rows: [["Delivered", `${esc(quantity)} x ${esc(item)}`], ["File", file ? esc(file.name) : "None"], ...(note ? [["Other proof", esc(note)]] : [])], doneStep: "Marked as delivered" },
       "markDelivered", [id, hashOf(canonicalDelivery(delivery))], { after: async () => { keepCopy(d.id, { delivery }); await post("/details", { id: d.id, delivery }).catch(() => {}); } });
     });
   }
@@ -899,6 +904,7 @@ function renderContracts() {
     <dt>Escrow</dt><dd>${link(cfg.escrow)}</dd><dt>ENS parent</dt><dd>${esc(cfg.ensParent)}</dd>`;
 }
 
+$("see-it-move").hidden = !cfg.practice;
 document.querySelectorAll("#deal-filter button").forEach((b) => (b.onclick = () => {
   document.querySelectorAll("#deal-filter button").forEach((x) => x.classList.toggle("on", x === b));
   $("deal-list").dataset.filter = b.dataset.f;
@@ -915,6 +921,7 @@ function showTab(tab) {
 document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); showTab(b.dataset.tab); }));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden && !$("m-cancel").hidden) $("m-cancel").click(); });
 
+setRole("buyer");
 renderDirectory();
 renderLimits();
 renderContracts();

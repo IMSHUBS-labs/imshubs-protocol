@@ -12,13 +12,13 @@ Reputation is stuck inside each platform. Someone who spent years earning a good
 
 IMSHUBS is not a marketplace. Escrow deals are the **first use case**: a safe way to earn a record from day one. The profile and reputation work without it, and other reporters can be added.
 
-**Status:** version 0.2, on a test network. **Not audited. Do not use with real funds.**
+**Status:** version 0.2.1, on a test network. **Not audited. Do not use with real funds.**
 
 ## What makes the record worth reading
 
 Ratings and reviews record opinions. IMSHUBS records what happened to deals that both sides agreed to and that were actually funded:
 
-- **Nobody is recorded without agreeing.** A seller accepts a deal before the buyer can pay.
+- **In escrow deals, nobody is recorded without agreeing.** The seller accepts a deal before the buyer can pay.
 - **Losses stay visible.** The record keeps completed deals, disputes won and lost, missed deliveries, value, and the number of different partners. The score is only a summary.
 - **Reporters say what happened, not how many points it is worth.** Each one can write only for its own platform.
 - **The same two wallets cannot keep raising each other's score.** Only their first three outcomes add points, and the record shows how few partners were involved.
@@ -39,7 +39,7 @@ The addresses in use are in [deployments/sepolia.json](deployments/sepolia.json)
 
 | Step | Who | What happens |
 | --- | --- | --- |
-| 1. Open | Platform | Names the buyer, seller, amount, terms and arbiter |
+| 1. Offer | Buyer or seller | Writes and signs the terms. The platform opens the deal and names the arbiter |
 | 2. Accept | Seller | Agrees to the terms and the arbiter |
 | 3. Fund | Buyer | The contract holds the money |
 | 4. Deliver | Seller | Marks it delivered, with a hash of what was delivered |
@@ -60,8 +60,9 @@ The addresses in use are in [deployments/sepolia.json](deployments/sepolia.json)
 
 Live app on the Sepolia test network: https://imshubs-app.pages.dev
 
-1. **No wallet:** open Discover and search for `tunde`. The record is read live from the chain. Members marked "demo account" were set up by us.
-2. **A full deal, two test wallets:** create a profile in each, open a deal from one, accept it from the other, then fund, deliver and release. Free test ETH comes from the [Google](https://cloud.google.com/application/web3/faucet/ethereum/sepolia) or [Alchemy](https://www.alchemy.com/faucets/ethereum-sepolia) faucet. Never use a wallet that holds real funds.
+1. **See it move, no wallet:** finish a job on sample Platform A, then open sample Platform B. It already knows your record. Results are real test transactions, kept in a separate practice record.
+2. **Look someone up, no wallet:** open Discover and search for `tunde`. The record is read live from the chain. Members marked "demo account" were set up by us.
+3. **A full deal, two test wallets:** create a profile in each. Either side can write the offer. The seller accepts, the buyer pays, then deliver and release. Free test ETH comes from the [Google](https://cloud.google.com/application/web3/faucet/ethereum/sepolia) or [Alchemy](https://www.alchemy.com/faucets/ethereum-sepolia) faucet. Never use a wallet that holds real funds.
 
 On your own machine, with Node 22:
 
@@ -90,6 +91,7 @@ We are starting with **digital work and tasks between agents**, because a delive
 - A seller can refund a buyer just before losing a dispute. The buyer is made whole, and no loss is recorded.
 - Terms and dispute statements are public. Do not put private details in them.
 - A lost wallet means a lost record. There is no recovery yet.
+- An approved reporter can write to a record without that person's permission. Escrow deals are different: both sides agree first.
 - The escrow holds ETH only, so its value can move during a deal.
 - `username.imshubs.eth` names are records we issue, not tokens the member owns.
 
@@ -99,11 +101,11 @@ We are starting with **digital work and tasks between agents**, because a delive
 
 ## Roadmap
 
-**Next:** an outside review of the contracts, a first outside platform on the test network, and a small package for integrators.
+**Next:** profile recovery with guardians, permission from the user before any platform can report, an outside jury for disputes on a test network, a kit for developers and people building with AI tools, an outside review of the contracts, and a first outside platform.
 
-**Before real money:** an independent audit, stable-value tokens, a multisig as registry owner, a panel of arbiters, and published rules for approving platforms.
+**Before real money:** an independent audit, stable-value tokens, a multisig as registry owner, a panel of arbiters, published rules for approving platforms, and reviewed terms of use.
 
-**Later:** richer history off-chain linked by `contextHash`, publishing outcomes to ERC-8004 and attestation services, and wallet recovery.
+**Later:** permanent copies of policies and history on Arweave, records people can keep private, signed records from banks and similar institutions, publishing outcomes to ERC-8004 and attestation services, and governance by members.
 
 IMSHUBS charges no fee, and the contracts have no fee logic. How the server's costs would be paid on a real network is still open.
 

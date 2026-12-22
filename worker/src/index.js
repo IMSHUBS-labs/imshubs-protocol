@@ -5,21 +5,27 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { normalize, packetToBytes } from "viem/ens";
-import { ESCROW_ABI, PROFILE_ABI, STATES } from "../../app/abi.js";
-import { canonicalDelivery, canonicalTerms, deliveryComplete, termsComplete } from "../../app/policy.js";
-import { REQUEST_LIFETIME_SECONDS, claimMessage, dealMessage } from "../../app/messages.js";
+import { ESCROW_ABI, OUTCOMES, PROFILE_ABI, REPUTATION_ABI, STATES } from "../../app/abi.js";
+import { canonicalDelivery, canonicalTerms, deliveryComplete, termsProblem } from "../../app/policy.js";
+import { REQUEST_LIFETIME_SECONDS, claimMessage, dealMessage, openerOf, practiceMessage } from "../../app/messages.js";
+import { PLATFORM_POLICY, canonicalPolicy } from "../../app/platform-policy.js";
+import { PRACTICE_RESULTS, findJob, jobContext } from "../../app/practice.js";
 import { contractReason } from "../../app/errors.js";
 import { DAY, isUsername, memberRecords } from "../../app/rules.js";
 
 // Imshubs server. It holds two keys:
-//   PLATFORM_KEY  an approved platform. It opens deals and nothing else: it cannot accept, fund,
+//   PLATFORM_KEY  an approved platform. On the real contracts it only opens deals: it cannot accept, fund,
 //                 release, refund or judge one. Disputes are ruled by the arbiter's own wallet.
+//                 It also writes the "See it move" demo's results to the separate practice record.
 //   ENS_KEY       writes records for names under the parent ENS name.
 // It also keeps the readable terms and delivery notes. Their hashes are on-chain, so it cannot
 // change them, and anyone holding a copy can put it back.
 
 const escrowAbi = parseAbi(ESCROW_ABI);
 const profileAbi = parseAbi(PROFILE_ABI);
+const reputationAbi = parseAbi(REPUTATION_ABI);
+const hashOf = (text) => keccak256(toBytes(text));
+const policyHash = hashOf(canonicalPolicy(PLATFORM_POLICY));
 const resolverAbi = parseAbi([
   "function setText(bytes name, string key, string value)",
   "function setAddress(bytes name, uint256 coinType, bytes addressBytes)",
@@ -101,14 +107,17 @@ async function openDeal(env, body) {
   const { buyer, seller, amountWei, terms } = body;
   if (!isAddress(buyer) || !isAddress(seller)) throw new HttpError(400, "Bad address");
   if (getAddress(buyer) === getAddress(seller)) throw new HttpError(400, "Buyer and seller must differ");
-  if (!termsComplete(terms)) throw new HttpError(400, "Incomplete terms");
+  const problem = termsProblem(terms);
+  if (problem) throw new HttpError(400, problem);
+  if (terms.policy !== policyHash) throw new HttpError(400, "The platform's policy has changed. Refresh the page and read it again");
   if (Number(terms.maxDays) > limits(env).maxDeliveryDays) throw new HttpError(400, `Delivery can take at most ${limits(env).maxDeliveryDays} days`);
   if (!/^\d+$/.test(String(amountWei))) throw new HttpError(400, "Bad amount");
   const amount = BigInt(amountWei);
   if (amount > BigInt(env.MAX_DEAL_WEI)) throw new HttpError(400, "Amount is above this demo's limit");
 
-  await requireSigned(env, buyer, dealMessage(body), body);
-  await rateLimit(env, `deal:${buyer.toLowerCase()}`, Number(env.DEALS_PER_WALLET_PER_HOUR), 3600);
+  const opener = openerOf(body);
+  await requireSigned(env, opener, dealMessage(body), body);
+  await rateLimit(env, `deal:${opener.toLowerCase()}`, Number(env.DEALS_PER_WALLET_PER_HOUR), 3600);
   await rateLimit(env, "deals", Number(env.DEALS_PER_DAY), DAY);
 
   const client = reader(env);
@@ -117,7 +126,7 @@ async function openDeal(env, body) {
   const { request } = await client.simulateContract({
     account: wallet.account, address: env.ESCROW_ADDRESS, abi: escrowAbi, functionName: "createEscrow",
     args: [
-      getAddress(buyer), getAddress(seller), amount, keccak256(toBytes(canonicalTerms(terms))),
+      getAddress(buyer), getAddress(seller), amount, hashOf(canonicalTerms(terms)),
       BigInt(Math.round(Number(terms.maxDays) * DAY)), BigInt(limits(env).releaseDays * DAY),
     ],
   });
@@ -127,6 +136,7 @@ async function openDeal(env, body) {
   const id = event.args.escrowId.toString();
 
   await save(env, `deal:${id}`, { terms, delivery: null });
+  await save(env, `policy:${policyHash}`, PLATFORM_POLICY); // so this version can be read after a newer one
   for (const who of [buyer, seller, event.args.arbiter]) {
     const key = `user:${who.toLowerCase()}`;
     await save(env, key, [...(await load(env, key, [])), id]);
@@ -147,13 +157,13 @@ async function saveDetails(env, body) {
   if (!deal) throw new HttpError(404, "Unknown deal");
   const record = await load(env, `deal:${id}`, { terms: null, delivery: null });
   if (body.terms) {
-    if (!termsComplete(body.terms) || keccak256(toBytes(canonicalTerms(body.terms))) !== deal.termsHash) {
+    if (termsProblem(body.terms) || hashOf(canonicalTerms(body.terms)) !== deal.termsHash) {
       throw new HttpError(400, "These terms do not match the deal");
     }
     record.terms = body.terms;
   }
   if (body.delivery) {
-    if (!deliveryComplete(body.delivery) || keccak256(toBytes(canonicalDelivery(body.delivery))) !== deal.deliveryHash) {
+    if (!deliveryComplete(body.delivery) || hashOf(canonicalDelivery(body.delivery)) !== deal.deliveryHash) {
       throw new HttpError(400, "This delivery note does not match the deal");
     }
     record.delivery = body.delivery;
@@ -168,6 +178,39 @@ async function getDeal(env, raw) {
   if (!record) throw new HttpError(404, "Unknown deal");
   const deal = await readDeal(env, id);
   return { id: id.toString(), ...record, ...deal, state: STATES[deal.state] };
+}
+
+async function getPolicy(env, hash) {
+  const policy = hash === policyHash ? PLATFORM_POLICY : await load(env, `policy:${hash}`, null);
+  if (!policy) throw new HttpError(404, "Unknown policy version");
+  return policy;
+}
+
+// ---------- practice ----------
+// The "See it move" demo. A sample platform adds one result to a visitor's practice record, after
+// the visitor's practice wallet signs to allow it. It writes only to the practice registry.
+async function practiceResult(env, body, request) {
+  const { user, platform, job, result } = body;
+  if (!isAddress(env.PRACTICE_REPUTATION_ADDRESS || "")) throw new HttpError(503, "The demo is not set up on this server yet");
+  const found = findJob(platform, job);
+  if (!found || !Object.hasOwn(PRACTICE_RESULTS, result)) throw new HttpError(400, "Unknown job or result");
+  await requireSigned(env, user, practiceMessage(body), body);
+  const doneKey = `practice:${user.toLowerCase()}:${platform}:${job}`;
+  if (await load(env, doneKey, null)) throw new HttpError(409, "This job is already on the practice record");
+  await rateLimit(env, `practice:${request.headers.get("cf-connecting-ip") || "local"}`, Number(env.PRACTICE_PER_VISITOR_PER_HOUR), 3600);
+  await rateLimit(env, "practice", Number(env.PRACTICE_PER_DAY), DAY);
+
+  const client = reader(env), wallet = signer(env, env.PLATFORM_KEY);
+  // Real deals come first: the demo stops before the wallet that opens them runs low.
+  if ((await client.getBalance({ address: wallet.account.address })) < BigInt(env.LOW_BALANCE_WEI)) throw new HttpError(503, "The demo is paused because its test wallet is low");
+  const { request: tx } = await client.simulateContract({
+    account: wallet.account, address: env.PRACTICE_REPUTATION_ADDRESS, abi: reputationAbi, functionName: "recordOutcome",
+    args: [getAddress(user), found.job.client, found.platform.address, OUTCOMES.indexOf(PRACTICE_RESULTS[result]), 0n, hashOf(jobContext(platform, job))],
+  });
+  const hash = await wallet.writeContract(tx);
+  await client.waitForTransactionReceipt({ hash });
+  await save(env, doneKey, 1);
+  return { tx: hash };
 }
 
 // ---------- names ----------
@@ -227,9 +270,10 @@ const GET = {
   limits: async (env) => limits(env),
   names: listNames,
   deal: getDeal,
+  policy: getPolicy,
   deals: async (env, who) => ({ ids: await load(env, `user:${String(who).toLowerCase()}`, []) }),
 };
-const POST = { deal: openDeal, details: saveDetails, claim: claimName };
+const POST = { deal: openDeal, details: saveDetails, claim: claimName, practice: practiceResult };
 
 export default {
   async fetch(request, env) {
@@ -239,7 +283,7 @@ export default {
     try {
       if (!Object.hasOwn(table, route)) throw new HttpError(404, "Not found");
       const input = request.method === "POST" ? await request.json().catch(() => { throw new HttpError(400, "Bad request"); }) : argument;
-      return json(env, await table[route](env, input));
+      return json(env, await table[route](env, input, request));
     } catch (e) {
       const reason = contractReason(e);
       if (reason) return json(env, { error: reason }, 400);

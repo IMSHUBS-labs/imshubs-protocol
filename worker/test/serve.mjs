@@ -6,7 +6,8 @@ import path from "path";
 import worker from "../src/index.js";
 import { chain, rpc, startStack } from "./stack.mjs";
 
-const { profile, reputation, escrow, env } = await startStack();
+const { profile, reputation, escrow, practice, env } = await startStack();
+env.DEALS_PER_WALLET_PER_HOUR = "50"; // the browser test opens many deals from one wallet
 let down = false;
 http.createServer(async (req, res) => {
   if (req.url === "/__down" || req.url === "/__up") { down = req.url === "/__down"; return res.end("ok"); }
@@ -18,7 +19,7 @@ http.createServer(async (req, res) => {
   res.end(await r.text());
 }).listen(8787);
 
-const config = JSON.stringify({ chainId: chain.id, rpc, workerUrl: "http://localhost:8787", ensParent: env.ENS_NAME, profile, reputation, escrow, deployBlock: 0, demoMembers: [] });
+const config = JSON.stringify({ chainId: chain.id, rpc, workerUrl: "http://localhost:8787", ensParent: env.ENS_NAME, profile, reputation, escrow, deployBlock: 0, practice: { reputation: practice, deployBlock: 0 }, demoMembers: [] });
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png" };
 http.createServer((req, res) => {
   const url = req.url.split("?")[0];

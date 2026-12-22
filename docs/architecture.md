@@ -37,8 +37,15 @@ While the contract holds the money (Funded, Delivered or Disputed), the buyer ca
 | Part | What it does |
 | --- | --- |
 | `app/` | Static web app. Reads the chain directly, and every money action is signed in the user's wallet |
-| `worker/` | Cloudflare Worker. Opens deals, stores readable terms and delivery notes, and writes ENS records |
+| `app/move.html` | The "See it move" demo: two sample platforms that share only the practice record |
+| `worker/` | Cloudflare Worker. Opens deals, stores readable terms and delivery notes, writes ENS records, and adds the demo's practice results |
 | ENS | `username.imshubs.eth` resolves to the member's wallet and lists the contracts in use |
+
+**Who can open a deal.** The platform opens every deal on-chain, but either side can write the offer and signs it. The contract still needs a yes from both: the seller accepts, and the buyer pays.
+
+**What the terms fingerprint covers.** The item, quantity, days, what counts as done, the proof needed, revisions, who wrote the offer, the deal it replaces, and the fingerprint of the platform policy. Changing any of them gives a different hash.
+
+**Practice results** go to a second deployment of `Reputation`. The server's wallet can write there for both sample platforms. It has no reporting right on the real registry. A visitor's practice wallet signs to allow each result, and the server checks that signature. The contract does not check it.
 
 **If a part fails:**
 

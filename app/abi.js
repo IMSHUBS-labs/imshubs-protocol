@@ -27,6 +27,7 @@ export const REPUTATION_ABI = [
   "function COMPLETED_POINTS() view returns (uint256)",
   "function DISPUTE_WON_POINTS() view returns (uint256)",
   "function LOSS_POINTS() view returns (uint256)",
+  "function recordOutcome(address user, address counterparty, address platform, uint8 outcome, uint256 value, bytes32 contextHash)",
   "event ReputationUpdated(address indexed user, address indexed platform, address indexed reporter, address counterparty, uint8 outcome, uint256 value, bytes32 contextHash, uint256 newScore)",
 ];
 

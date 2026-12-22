@@ -22,6 +22,8 @@ DEALS_PER_WALLET_PER_HOUR = "10"
 DEALS_PER_DAY = "200"                   # everyone together, so nobody can drain the server's gas
 CLAIMS_PER_WALLET_PER_HOUR = "3"
 CLAIMS_PER_DAY = "50"
+PRACTICE_PER_VISITOR_PER_HOUR = "20"    # results in the "See it move" demo
+PRACTICE_PER_DAY = "150"
 
 # Written by `npm run app:config` from deployments/sepolia.json. Do not edit by hand.
 # <generated>
