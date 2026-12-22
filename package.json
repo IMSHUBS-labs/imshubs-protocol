@@ -1,10 +1,12 @@
 {
   "name": "imshubs-protocol",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Portable reputation and non-custodial escrow that any platform can plug into.",
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
+    "test:server": "./worker/test/run.sh",
+    "test:browser": "./worker/test/run.sh browser",
     "coverage": "hardhat coverage",
     "demo": "hardhat run scripts/demo.ts",
     "ens:set": "ts-node scripts/ens/set-records.ts",

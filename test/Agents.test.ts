@@ -1,41 +1,31 @@
 import { expect } from "chai";
 import { runAgents } from "../scripts/agents/run";
-import { Delivery, Terms, evaluateDelivery, hashTerms } from "../scripts/agents/policy";
+import { evaluateDelivery } from "../app/policy.js";
 
-describe("Buyer agent policy", function () {
-  const terms: Terms = { item: "Market report", quantity: 4, maxDays: 7 };
-  const good = (): Delivery => ({ item: "market report", quantity: 4, days: 5, termsHash: hashTerms(terms) });
+describe("Buyer agent rules", function () {
+  const terms = { item: "Market report", quantity: 4, maxDays: 7, ref: "0x01" };
+  const action = (delivery: unknown) => evaluateDelivery(terms, delivery).action;
 
-  it("releases when the delivery matches the terms", function () {
-    expect(evaluateDelivery(terms, good()).action).to.equal("release");
+  it("suggests release when the seller's report matches, or is more than agreed", function () {
+    expect(action({ item: " market REPORT ", quantity: 4 })).to.equal("release");
+    expect(action({ item: "market report", quantity: 5 })).to.equal("release");
   });
 
-  it("disputes a short delivery", function () {
-    expect(evaluateDelivery(terms, { ...good(), quantity: 3 }).action).to.equal("dispute");
+  it("suggests a dispute for a short delivery or the wrong item", function () {
+    expect(action({ item: "market report", quantity: 3 })).to.equal("dispute");
+    expect(action({ item: "other item", quantity: 4 })).to.equal("dispute");
   });
 
-  it("disputes a late delivery", function () {
-    expect(evaluateDelivery(terms, { ...good(), days: 9 }).action).to.equal("dispute");
-  });
-
-  it("disputes the wrong item", function () {
-    expect(evaluateDelivery(terms, { ...good(), item: "other item" }).action).to.equal("dispute");
-  });
-
-  it("disputes a delivery that refers to different terms", function () {
-    const other: Terms = { item: "Market report", quantity: 1, maxDays: 7 };
-    expect(evaluateDelivery(terms, { ...good(), termsHash: hashTerms(other) }).action).to.equal("dispute");
-  });
-
-  it("accepts more than the agreed quantity", function () {
-    expect(evaluateDelivery(terms, { ...good(), quantity: 5 }).action).to.equal("release");
+  it("does not guess when the details are missing", function () {
+    expect(action(null)).to.equal("wait");
   });
 });
 
 describe("Agent flow", function () {
-  it("a cheating seller loses its score, then rebuilds it through honest deliveries", async function () {
-    const result = await runAgents();
-    expect(result.scoreAfterDispute).to.equal(0n);
-    expect(result.scoreAfterDeal).to.be.greaterThan(0n);
+  it("a cheating seller can rebuild its score, but the loss stays on record", async function () {
+    const { score, record } = await runAgents();
+    expect(score).to.equal(20n);
+    expect(record.completed).to.equal(2n);
+    expect(record.disputesLost).to.equal(1n);
   });
 });

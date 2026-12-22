@@ -7,26 +7,38 @@ import {IEscrow} from "./interfaces/IEscrow.sol";
 import {IReputation} from "./interfaces/IReputation.sol";
 
 /// @title Escrow
-/// @notice Non-custodial escrow for deals opened by approved platforms. Funds are held by
-///         the contract, never by the platform. Every settled deal feeds the shared
-///         Reputation registry, so trust earned here travels to other platforms.
+/// @notice Non-custodial escrow for deals opened by approved platforms. Funds are held by the
+///         contract, never by the platform. Settled deals feed the shared Reputation registry.
 ///
-///         Flow:
-///           platform createEscrow -> buyer fundEscrow -> buyer release
-///         Alternatives:
-///           - buyer never releases: seller claims after the release deadline
-///           - either side raises a dispute: the platform resolves it
-///           - the platform never resolves: funds split after the resolution window
+///         The usual path:
+///           platform createEscrow -> seller acceptDeal -> buyer fundEscrow
+///           -> seller markDelivered -> buyer release
+///
+///         When something goes wrong:
+///           - nobody accepts or funds in time: anyone can cancel the offer
+///           - the seller does not deliver in time: the buyer takes a full refund
+///           - the seller cannot deliver, or both agree to stop: the seller refunds the buyer
+///           - the buyer goes quiet after delivery: the seller collects after the release window
+///           - the buyer disputes the delivery: the seller answers, then the arbiter rules
+///           - the arbiter never rules: the funds are split evenly
+///
+///         `Deal.deadline` always means "the current step ends here": Created and Accepted, the
+///         offer expires; Funded, delivery is due; Delivered, the buyer's check ends; Disputed,
+///         the arbiter's time ends.
 contract Escrow is IEscrow, ReentrancyGuard {
-    // Reputation deltas applied when a deal settles.
-    int256 public constant COMPLETED_DELTA = 10;
-    int256 public constant DISPUTE_WIN_DELTA = 5;
-    int256 public constant DISPUTE_LOSS_DELTA = -20;
-
-    uint64 public constant MIN_RELEASE_WINDOW = 1 hours;
+    uint64 public constant MIN_WINDOW = 1 hours;
+    uint64 public constant MAX_WINDOW = 90 days;
+    /// @notice How long an offer stays open for the seller to accept and the buyer to fund.
+    uint64 public constant OFFER_WINDOW = 7 days;
+    /// @notice Longest dispute reason or answer, in bytes.
+    uint256 public constant MAX_STATEMENT_LENGTH = 1000;
 
     IReputation public immutable reputation;
-    /// @notice How long a platform has to resolve a dispute before funds are split.
+    /// @notice Smallest deal the escrow accepts.
+    uint256 public immutable minAmount;
+    /// @notice How long the seller has to answer a dispute before the arbiter may rule without it.
+    uint64 public immutable responseWindow;
+    /// @notice How long the arbiter has after that before the funds can be split.
     uint64 public immutable resolutionWindow;
 
     uint256 public nextEscrowId = 1;
@@ -37,47 +49,63 @@ contract Escrow is IEscrow, ReentrancyGuard {
 
     event EscrowCreated(
         uint256 indexed escrowId,
-        address indexed platform,
         address indexed buyer,
-        address seller,
+        address indexed seller,
+        address platform,
+        address arbiter,
         uint256 amount,
         bytes32 termsHash
     );
-    event EscrowFunded(uint256 indexed escrowId, uint64 releaseDeadline);
+    event DealAccepted(uint256 indexed escrowId);
+    event EscrowFunded(uint256 indexed escrowId, uint64 deliveryDeadline);
+    event DeliveryMarked(uint256 indexed escrowId, bytes32 deliveryHash, uint64 releaseDeadline);
     event EscrowReleased(uint256 indexed escrowId);
     event EscrowClaimedAfterDeadline(uint256 indexed escrowId);
-    event DisputeRaised(uint256 indexed escrowId, address indexed raisedBy, string reason);
+    event EscrowRefunded(uint256 indexed escrowId);
+    event EscrowReclaimed(uint256 indexed escrowId);
+    event DisputeRaised(uint256 indexed escrowId, address indexed arbiter, string reason);
+    event DisputeAnswered(uint256 indexed escrowId, string statement);
     event DisputeResolved(uint256 indexed escrowId, address indexed winner);
     event DisputeExpired(uint256 indexed escrowId);
     event EscrowCancelled(uint256 indexed escrowId);
+    event ReputationSkipped(uint256 indexed escrowId, address indexed user);
     event PayoutDeferred(address indexed to, uint256 amount);
     event Withdrawn(address indexed to, uint256 amount);
 
     error NotApprovedPlatform();
+    error NoArbiter();
     error InvalidParties();
     error InvalidAmount();
     error InvalidWindow();
+    error InvalidDelivery();
+    error StatementTooLong();
     error UnknownEscrow();
     error WrongState(State current);
     error NotBuyer();
     error NotSeller();
     error NotParty();
-    error NotDealPlatform();
+    error NotArbiter();
     error WrongFundingAmount();
     error DeadlineNotReached();
     error DeadlinePassed();
+    error AwaitingResponse();
+    error AlreadyAnswered();
     error InvalidWinner();
     error NothingToWithdraw();
 
-    constructor(address reputationRegistry, uint64 disputeResolutionWindow) {
+    constructor(address reputationRegistry, uint256 minimumAmount, uint64 answerWindow, uint64 rulingWindow) {
         if (reputationRegistry == address(0)) revert InvalidParties();
-        if (disputeResolutionWindow < MIN_RELEASE_WINDOW) revert InvalidWindow();
+        if (minimumAmount == 0) revert InvalidAmount();
+        _checkWindow(answerWindow);
+        _checkWindow(rulingWindow);
         reputation = IReputation(reputationRegistry);
-        resolutionWindow = disputeResolutionWindow;
+        minAmount = minimumAmount;
+        responseWindow = answerWindow;
+        resolutionWindow = rulingWindow;
     }
 
     // ---------------------------------------------------------------------
-    // Opening and funding
+    // Opening: nothing binds anyone until the seller accepts and the buyer pays
     // ---------------------------------------------------------------------
 
     /// @inheritdoc IEscrow
@@ -86,133 +114,192 @@ contract Escrow is IEscrow, ReentrancyGuard {
         address seller,
         uint256 amount,
         bytes32 termsHash,
+        uint64 deliveryWindow,
         uint64 releaseWindow
     ) external returns (uint256 escrowId) {
         if (!reputation.isPlatform(msg.sender)) revert NotApprovedPlatform();
+        address arbiter = reputation.arbiterOf(msg.sender);
+        if (arbiter == address(0)) revert NoArbiter();
         if (buyer == address(0) || seller == address(0) || buyer == seller) revert InvalidParties();
-        if (amount == 0) revert InvalidAmount();
-        if (releaseWindow < MIN_RELEASE_WINDOW) revert InvalidWindow();
+        // Nobody can be a party to a deal they opened or would judge.
+        if (buyer == msg.sender || seller == msg.sender) revert InvalidParties();
+        if (buyer == arbiter || seller == arbiter) revert InvalidParties();
+        if (amount < minAmount) revert InvalidAmount();
+        _checkWindow(deliveryWindow);
+        _checkWindow(releaseWindow);
 
         escrowId = nextEscrowId++;
-        _deals[escrowId] = Deal({
-            platform: msg.sender,
-            buyer: buyer,
-            seller: seller,
-            amount: amount,
-            termsHash: termsHash,
-            releaseWindow: releaseWindow,
-            releaseDeadline: 0,
-            disputeDeadline: 0,
-            state: State.Created
-        });
+        Deal storage deal = _deals[escrowId];
+        deal.platform = msg.sender;
+        deal.buyer = buyer;
+        deal.seller = seller;
+        deal.arbiter = arbiter;
+        deal.amount = amount;
+        deal.termsHash = termsHash;
+        deal.deliveryWindow = deliveryWindow;
+        deal.releaseWindow = releaseWindow;
+        deal.deadline = uint64(block.timestamp) + OFFER_WINDOW;
 
-        emit EscrowCreated(escrowId, msg.sender, buyer, seller, amount, termsHash);
+        emit EscrowCreated(escrowId, buyer, seller, msg.sender, arbiter, amount, termsHash);
     }
 
-    /// @notice Buyer deposits the agreed amount. The release clock starts now.
+    /// @notice The seller agrees to the terms and to the named arbiter. Without this the buyer
+    ///         cannot fund and nobody's reputation can change.
+    function acceptDeal(uint256 escrowId) external {
+        Deal storage deal = _load(escrowId, State.Created);
+        if (msg.sender != deal.seller) revert NotSeller();
+        _checkOpen(deal);
+
+        deal.state = State.Accepted;
+        emit DealAccepted(escrowId);
+    }
+
+    /// @notice Buyer deposits the agreed amount. The delivery clock starts now.
     function fundEscrow(uint256 escrowId) external payable {
-        Deal storage deal = _load(escrowId);
-        if (deal.state != State.Created) revert WrongState(deal.state);
+        Deal storage deal = _load(escrowId, State.Accepted);
         if (msg.sender != deal.buyer) revert NotBuyer();
         if (msg.value != deal.amount) revert WrongFundingAmount();
+        _checkOpen(deal);
 
         deal.state = State.Funded;
-        deal.releaseDeadline = uint64(block.timestamp) + deal.releaseWindow;
-
-        emit EscrowFunded(escrowId, deal.releaseDeadline);
+        deal.deadline = uint64(block.timestamp) + deal.deliveryWindow;
+        emit EscrowFunded(escrowId, deal.deadline);
     }
 
-    /// @notice Cancel a deal that has not been funded yet.
+    /// @notice Close a deal that has not been funded. The buyer, seller and platform can do this
+    ///         at any time, and anyone can once the offer has expired.
     function cancel(uint256 escrowId) external {
         Deal storage deal = _load(escrowId);
-        if (deal.state != State.Created) revert WrongState(deal.state);
-        if (msg.sender != deal.buyer && msg.sender != deal.platform) revert NotParty();
+        if (deal.state != State.Created && deal.state != State.Accepted) revert WrongState(deal.state);
+        bool involved = msg.sender == deal.buyer || msg.sender == deal.seller || msg.sender == deal.platform;
+        if (!involved && block.timestamp <= deal.deadline) revert NotParty();
 
         deal.state = State.Cancelled;
         emit EscrowCancelled(escrowId);
     }
 
     // ---------------------------------------------------------------------
-    // Settling
+    // Delivering and settling
     // ---------------------------------------------------------------------
 
-    /// @notice Buyer is satisfied and releases the funds to the seller.
+    /// @notice Seller states that the delivery is done. The buyer's checking time starts now.
+    /// @param deliveryHash hash of what was delivered: a file, a result, or a delivery note.
+    function markDelivered(uint256 escrowId, bytes32 deliveryHash) external {
+        Deal storage deal = _load(escrowId, State.Funded);
+        if (msg.sender != deal.seller) revert NotSeller();
+        if (deliveryHash == bytes32(0)) revert InvalidDelivery();
+        _checkOpen(deal);
+
+        deal.state = State.Delivered;
+        deal.deliveryHash = deliveryHash;
+        deal.deadline = uint64(block.timestamp) + deal.releaseWindow;
+        emit DeliveryMarked(escrowId, deliveryHash, deal.deadline);
+    }
+
+    /// @notice Buyer pays the seller. Allowed at any point while the contract holds the funds,
+    ///         including during a dispute, so a buyer can always change their mind.
     function release(uint256 escrowId) external nonReentrant {
-        Deal storage deal = _load(escrowId);
-        if (deal.state != State.Funded) revert WrongState(deal.state);
+        Deal storage deal = _loadHolding(escrowId);
         if (msg.sender != deal.buyer) revert NotBuyer();
 
         deal.state = State.Completed;
         emit EscrowReleased(escrowId);
-
-        _recordCompleted(deal);
-        _payout(deal.seller, deal.amount);
+        _complete(escrowId, deal);
     }
 
-    /// @notice Seller collects the funds if the buyer neither released nor disputed in time.
-    function claimAfterDeadline(uint256 escrowId) external nonReentrant {
-        Deal storage deal = _load(escrowId);
-        if (deal.state != State.Funded) revert WrongState(deal.state);
+    /// @notice Seller gives the money back. Allowed at any point while the contract holds the
+    ///         funds. This is also how both sides agree to stop. No reputation changes.
+    function refund(uint256 escrowId) external nonReentrant {
+        Deal storage deal = _loadHolding(escrowId);
         if (msg.sender != deal.seller) revert NotSeller();
-        if (block.timestamp <= deal.releaseDeadline) revert DeadlineNotReached();
+
+        deal.state = State.Refunded;
+        emit EscrowRefunded(escrowId);
+        _payout(deal.buyer, deal.amount);
+    }
+
+    /// @notice Buyer takes a full refund when the seller did not deliver in time. The seller
+    ///         accepted the deal and its deadline, so this counts against their record.
+    function reclaimUndelivered(uint256 escrowId) external nonReentrant {
+        Deal storage deal = _load(escrowId, State.Funded);
+        if (msg.sender != deal.buyer) revert NotBuyer();
+        _checkEnded(deal);
+
+        deal.state = State.Refunded;
+        emit EscrowReclaimed(escrowId);
+        _record(escrowId, deal, deal.seller, deal.buyer, IReputation.Outcome.Defaulted);
+        _payout(deal.buyer, deal.amount);
+    }
+
+    /// @notice Seller collects if the buyer neither released nor disputed the delivery in time.
+    function claimAfterDeadline(uint256 escrowId) external nonReentrant {
+        Deal storage deal = _load(escrowId, State.Delivered);
+        if (msg.sender != deal.seller) revert NotSeller();
+        _checkEnded(deal);
 
         deal.state = State.Completed;
         emit EscrowClaimedAfterDeadline(escrowId);
-
-        _recordCompleted(deal);
-        _payout(deal.seller, deal.amount);
+        _complete(escrowId, deal);
     }
 
     // ---------------------------------------------------------------------
     // Disputes
     // ---------------------------------------------------------------------
 
-    /// @notice Either party can open a dispute. The buyer must do so before the release
-    ///         deadline; the seller can do so at any point while the deal is funded.
+    /// @notice Buyer contests a delivery before the release deadline. This stops the seller from
+    ///         collecting until the arbiter has heard both sides.
     function raiseDispute(uint256 escrowId, string calldata reason) external {
-        Deal storage deal = _load(escrowId);
-        if (deal.state != State.Funded) revert WrongState(deal.state);
-        if (msg.sender != deal.buyer && msg.sender != deal.seller) revert NotParty();
-        if (msg.sender == deal.buyer && block.timestamp > deal.releaseDeadline) revert DeadlinePassed();
+        Deal storage deal = _load(escrowId, State.Delivered);
+        if (msg.sender != deal.buyer) revert NotBuyer();
+        if (bytes(reason).length > MAX_STATEMENT_LENGTH) revert StatementTooLong();
+        _checkOpen(deal);
 
         deal.state = State.Disputed;
-        deal.disputeDeadline = uint64(block.timestamp) + resolutionWindow;
+        deal.responseDeadline = uint64(block.timestamp) + responseWindow;
+        deal.deadline = deal.responseDeadline + resolutionWindow;
+        emit DisputeRaised(escrowId, deal.arbiter, reason);
+    }
 
-        emit DisputeRaised(escrowId, msg.sender, reason);
+    /// @notice Seller gives their side, once. The arbiter can rule as soon as they have.
+    function answerDispute(uint256 escrowId, string calldata statement) external {
+        Deal storage deal = _load(escrowId, State.Disputed);
+        if (msg.sender != deal.seller) revert NotSeller();
+        if (deal.responded) revert AlreadyAnswered();
+        if (bytes(statement).length > MAX_STATEMENT_LENGTH) revert StatementTooLong();
+
+        deal.responded = true;
+        emit DisputeAnswered(escrowId, statement);
     }
 
     /// @inheritdoc IEscrow
     function resolveDispute(uint256 escrowId, address winner) external nonReentrant {
-        Deal storage deal = _load(escrowId);
-        if (deal.state != State.Disputed) revert WrongState(deal.state);
-        if (msg.sender != deal.platform) revert NotDealPlatform();
+        Deal storage deal = _load(escrowId, State.Disputed);
+        if (msg.sender != deal.arbiter) revert NotArbiter();
         if (winner != deal.buyer && winner != deal.seller) revert InvalidWinner();
+        if (!deal.responded && block.timestamp <= deal.responseDeadline) revert AwaitingResponse();
 
         address loser = winner == deal.buyer ? deal.seller : deal.buyer;
-
         deal.state = State.Resolved;
         emit DisputeResolved(escrowId, winner);
 
-        _record(winner, deal, DISPUTE_WIN_DELTA);
-        _record(loser, deal, DISPUTE_LOSS_DELTA);
+        _record(escrowId, deal, winner, loser, IReputation.Outcome.DisputeWon);
+        _record(escrowId, deal, loser, winner, IReputation.Outcome.DisputeLost);
         _payout(winner, deal.amount);
     }
 
-    /// @notice If the platform never resolves a dispute, either party can trigger an even
-    ///         split once the resolution window has passed. No reputation changes.
+    /// @notice If the arbiter never rules, either side can split the funds evenly once the
+    ///         arbiter's time has passed. No reputation changes.
     function claimExpiredDispute(uint256 escrowId) external nonReentrant {
-        Deal storage deal = _load(escrowId);
-        if (deal.state != State.Disputed) revert WrongState(deal.state);
+        Deal storage deal = _load(escrowId, State.Disputed);
         if (msg.sender != deal.buyer && msg.sender != deal.seller) revert NotParty();
-        if (block.timestamp <= deal.disputeDeadline) revert DeadlineNotReached();
+        _checkEnded(deal);
 
         deal.state = State.Resolved;
         emit DisputeExpired(escrowId);
 
         uint256 sellerShare = deal.amount / 2;
-        uint256 buyerShare = deal.amount - sellerShare;
         _payout(deal.seller, sellerShare);
-        _payout(deal.buyer, buyerShare);
+        _payout(deal.buyer, deal.amount - sellerShare);
     }
 
     // ---------------------------------------------------------------------
@@ -246,15 +333,51 @@ contract Escrow is IEscrow, ReentrancyGuard {
         if (deal.buyer == address(0)) revert UnknownEscrow();
     }
 
-    function _recordCompleted(Deal storage deal) private {
-        _record(deal.buyer, deal, COMPLETED_DELTA);
-        _record(deal.seller, deal, COMPLETED_DELTA);
+    function _load(uint256 escrowId, State expected) private view returns (Deal storage deal) {
+        deal = _load(escrowId);
+        if (deal.state != expected) revert WrongState(deal.state);
     }
 
-    /// @dev A failure in the registry (for example a platform removed mid-deal) must never
-    ///      lock user funds, so it is swallowed.
-    function _record(address user, Deal storage deal, int256 delta) private {
-        try reputation.recordOutcome(user, deal.platform, delta, deal.termsHash) {} catch {}
+    /// @dev Loads a deal whose money is in the contract.
+    function _loadHolding(uint256 escrowId) private view returns (Deal storage deal) {
+        deal = _load(escrowId);
+        if (deal.state != State.Funded && deal.state != State.Delivered && deal.state != State.Disputed) {
+            revert WrongState(deal.state);
+        }
+    }
+
+    function _checkOpen(Deal storage deal) private view {
+        if (block.timestamp > deal.deadline) revert DeadlinePassed();
+    }
+
+    function _checkEnded(Deal storage deal) private view {
+        if (block.timestamp <= deal.deadline) revert DeadlineNotReached();
+    }
+
+    function _checkWindow(uint64 window) private pure {
+        if (window < MIN_WINDOW || window > MAX_WINDOW) revert InvalidWindow();
+    }
+
+    function _complete(uint256 escrowId, Deal storage deal) private {
+        _record(escrowId, deal, deal.buyer, deal.seller, IReputation.Outcome.Completed);
+        _record(escrowId, deal, deal.seller, deal.buyer, IReputation.Outcome.Completed);
+        _payout(deal.seller, deal.amount);
+    }
+
+    /// @dev A failure in the registry (for example a platform removed mid-deal) must never lock
+    ///      user funds, so the deal settles anyway and the skipped record is logged.
+    function _record(
+        uint256 escrowId,
+        Deal storage deal,
+        address user,
+        address counterparty,
+        IReputation.Outcome outcome
+    ) private {
+        try
+            reputation.recordOutcome(user, counterparty, deal.platform, outcome, deal.amount, deal.termsHash)
+        {} catch {
+            emit ReputationSkipped(escrowId, user);
+        }
     }
 
     /// @dev Pushes ETH without copying return data. If the recipient rejects the transfer,

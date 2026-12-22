@@ -1,34 +1,51 @@
-# Deploying the web app and the worker
+# Deploying
 
-The app has two parts. Neither one can move user funds.
+The contracts, app, server and names are released together, because they depend on each other.
 
-- `app/`: static front end. Users sign every money action in their own wallet.
-- `worker/`: a small Cloudflare Worker that holds two test-network keys:
-  - `PLATFORM_KEY`: an approved platform, which opens deals and resolves disputes (the Escrow design requires a platform for this).
-  - `ENS_KEY`: writes text records for names under `imshubs.eth`.
+## You need
 
-## One-time setup
+- **Owner wallet:** deploys, and approves platforms. Put its key in `.env` as `DEPLOYER_PRIVATE_KEY`.
+- **Platform wallet:** a new wallet for the server, with about 0.05 Sepolia ETH.
+- **Arbiter wallet:** belongs to the person who will rule on disputes. A different wallet from the other two. Its key never goes in this project.
+- `SEPOLIA_RPC_URL` and `ETHERSCAN_API_KEY` in `.env`.
 
-1. Create a new wallet for the platform key and fund it with about 0.02 Sepolia ETH. Do not reuse your main wallet.
-2. Approve it as a platform, from the contract owner's `.env`:
-   `PLATFORM_ADDRESS=0x... npm run approve-platform:sepolia`
-3. Seed the directory: `npm run seed:sepolia`, then `npm run ens:set`. Commit `deployments/sepolia-seeds.json`.
-4. Deploy the worker:
+Check the settings in `deployments/parameters.json` first. They cannot be changed after deployment.
+
+## Steps
+
+1. **Test:** `npm ci && npm test && npm run test:server`
+2. **Deploy the contracts:** `npm run deploy:sepolia`
+3. **Verify the source,** using the addresses it prints:
+   ```bash
+   npx hardhat verify --network sepolia PROFILE
+   npx hardhat verify --network sepolia REPUTATION OWNER
+   npx hardhat verify --network sepolia ESCROW REPUTATION 1000000000000000 86400 259200
    ```
-   cd worker
-   npm install
-   npx wrangler login
-   npx wrangler kv namespace create STORE      # paste the printed id into wrangler.toml (the demo's own id is already committed)
-   npx wrangler secret put SEPOLIA_RPC_URL
-   npx wrangler secret put PLATFORM_KEY
-   npx wrangler secret put ENS_KEY
+4. **Approve the platform and name its arbiter:** `PLATFORM_ADDRESS=0x... ARBITER_ADDRESS=0x... npm run approve-platform:sepolia`
+5. **Create the demo accounts:** `ARBITER_ADDRESS=0x... npm run seed:sepolia`
+6. **Names:** register the parent name on the current ENS Sepolia deployment with the owner wallet, then run `npm run ens:set`. Check one with `npm run ens:lookup -- tunde.imshubs.eth`.
+7. **Update the settings:** `npm run app:config`. It writes the new addresses into `app/config.json` and `worker/wrangler.toml`.
+8. **Server:**
+   ```bash
+   cd worker && npm install
+   npx wrangler secret put PLATFORM_KEY     # the platform wallet
+   npx wrangler secret put ENS_KEY          # the wallet that owns the parent name
+   npx wrangler secret put SEPOLIA_RPC_URL  # one or more, separated by commas
+   npx wrangler deploy && cd ..
    ```
-   Fill `PROFILE_ADDRESS`, `REPUTATION_ADDRESS` and `ESCROW_ADDRESS` in `wrangler.toml` (the command in the next step prints them), then `npx wrangler deploy`. It prints the worker URL.
-5. Point the app at it: `WORKER_URL=https://<worker-url> npm run app:config`, commit `app/config.json`.
-6. Publish `app/`: in Cloudflare Pages create a project from this repository with no build command and the output directory `app`.
+9. **App:** `npx wrangler pages deploy app --project-name imshubs-app --branch main`
+10. **Check it live:** `/status` on the server shows both wallets with `"low": false`. Then run one full deal and one dispute with test wallets.
+11. **Commit** `deployments/`, `app/config.json` and `worker/wrangler.toml`.
 
-## Checks
+Old deals and profiles stay on the old contracts. Members create their profile again on the new ones.
 
-- `npm test`: contract and agent tests.
-- `HH_CONFIG=hardhat.config.ts ./worker/test/run.sh`: the worker against a local chain.
-- `node worker/test/serve.mjs` then `python3 worker/test/browser.py`: the full browser flow with a mock wallet.
+## If ENS resets its test network
+
+Register the parent name again and repeat steps 6 and 8. The app finds members through the Profile contract until then.
+
+## If the platform key is stolen
+
+1. As the owner, call `removePlatform` with the old address. New deals stop at once, and open deals still settle.
+2. Approve a new platform wallet (step 4) and replace `PLATFORM_KEY` (step 8).
+
+The thief cannot settle disputes or reach any money held by the escrow.

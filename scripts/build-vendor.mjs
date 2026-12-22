@@ -1,15 +1,15 @@
-// Rebuilds the browser bundle for the QR wallet connection.
+// Rebuilds the third-party browser bundles used by the app.
 //   npm run app:vendor
 import { build } from "esbuild";
 
 await build({
-  entryPoints: ["app/vendor-src/walletconnect.js"],
+  entryPoints: ["app/vendor-src/viem.js", "app/vendor-src/walletconnect.js"],
   bundle: true,
   format: "esm",
   platform: "browser",
   target: "es2020",
   minify: true,
-  outfile: "app/vendor/walletconnect.js",
+  outdir: "app/vendor",
   define: { "process.env.NODE_ENV": '"production"', global: "globalThis" },
   logLevel: "info",
 });

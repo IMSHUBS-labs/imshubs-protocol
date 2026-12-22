@@ -4,6 +4,9 @@ pragma solidity ^0.8.24;
 /// @title Profile
 /// @notice Minimal user-owned identity. Only a username and a pointer to off-chain
 ///         profile data (IPFS or Arweave) live on-chain.
+///
+///         A username is also an ENS label, so it uses lowercase letters, digits and single
+///         hyphens inside the name. That also rules out look-alikes such as "Tunde" and "tunde".
 contract Profile {
     struct ProfileData {
         string username;
@@ -29,8 +32,7 @@ contract Profile {
     function createProfile(string calldata username, string calldata profileURI) external {
         if (_profiles[msg.sender].createdAt != 0) revert ProfileAlreadyExists();
 
-        uint256 length = bytes(username).length;
-        if (length < MIN_USERNAME_LENGTH || length > MAX_USERNAME_LENGTH) revert InvalidUsername();
+        if (!isValidUsername(username)) revert InvalidUsername();
 
         bytes32 key = keccak256(bytes(username));
         if (_usernameOwner[key] != address(0)) revert UsernameTaken();
@@ -63,5 +65,21 @@ contract Profile {
 
     function ownerOfUsername(string calldata username) external view returns (address) {
         return _usernameOwner[keccak256(bytes(username))];
+    }
+
+    /// @notice Whether a username follows the rules. It does not check that it is free.
+    function isValidUsername(string calldata username) public pure returns (bool) {
+        bytes calldata b = bytes(username);
+        if (b.length < MIN_USERNAME_LENGTH || b.length > MAX_USERNAME_LENGTH) return false;
+        bool lastWasHyphen = true; // so a name cannot start with one
+        for (uint256 i = 0; i < b.length; i++) {
+            bytes1 c = b[i];
+            bool hyphen = c == "-";
+            bool letterOrDigit = (c >= "a" && c <= "z") || (c >= "0" && c <= "9");
+            if (!hyphen && !letterOrDigit) return false;
+            if (hyphen && lastWasHyphen) return false;
+            lastWasHyphen = hyphen;
+        }
+        return !lastWasHyphen;
     }
 }

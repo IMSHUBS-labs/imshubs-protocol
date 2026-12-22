@@ -9,16 +9,26 @@ compatibility_date = "2024-11-01"
 binding = "STORE"
 id = "ec740416587c4bf4bd09b89aa9e3eb61"
 
+# Secrets, set with `npx wrangler secret put NAME` (never in this file):
+#   SEPOLIA_RPC_URL (one URL, or several separated by commas), PLATFORM_KEY, ENS_KEY
+
 [vars]
 ALLOWED_ORIGIN = "*"
-CHAIN_ID = "11155111"
-MAX_DEAL_WEI = "10000000000000000"   # 0.01 test ETH
-ENS_NAME = "imshubs.eth"
+MAX_DEAL_WEI = "10000000000000000"      # 0.01 test ETH
+LOW_BALANCE_WEI = "10000000000000000"   # /status warns below 0.01 test ETH
+MAX_DELIVERY_DAYS = "60"
+RELEASE_DAYS = "7"                      # how long a buyer has to check a delivery
+DEALS_PER_WALLET_PER_HOUR = "10"
+DEALS_PER_DAY = "200"                   # everyone together, so nobody can drain the server's gas
+CLAIMS_PER_WALLET_PER_HOUR = "3"
+CLAIMS_PER_DAY = "50"
 
-# Secrets, set with `npx wrangler secret put NAME` (never in this file):
-#   SEPOLIA_RPC_URL, PLATFORM_KEY, ENS_KEY
-# Addresses are public; set them as plain vars:
-#   PROFILE_ADDRESS, REPUTATION_ADDRESS, ESCROW_ADDRESS
+# Written by `npm run app:config` from deployments/sepolia.json. Do not edit by hand.
+# <generated>
+CHAIN_ID = "11155111"
+ENS_NAME = "imshubs.eth"
+ENS_UNIVERSAL_RESOLVER = "0x24e1d8e068620b647ca097f961a61055f4f42d72"
 PROFILE_ADDRESS = "0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067"
 REPUTATION_ADDRESS = "0x60523056074eB675eE02C204983Df84f5853bC5E"
 ESCROW_ADDRESS = "0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b"
+# </generated>

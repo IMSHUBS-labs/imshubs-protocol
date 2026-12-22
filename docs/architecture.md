@@ -1,73 +1,52 @@
 # Architecture
 
-## Overview
-
-IMSHUBS is three small contracts and an integration surface. Reputation belongs to a user's address, escrow holds funds without a platform ever touching them, and every settled deal feeds the shared reputation registry.
+`Profile` and `Reputation` are the core. `Escrow` is the first use case built on them, and nothing in the core depends on it.
 
 ```
- Platform (approved) ---- createEscrow ----> Escrow ---- recordOutcome ----> Reputation
-                                               ^                                  ^
- Buyer ---- fundEscrow / release / dispute ----+          Any platform ---- reads score
- Seller ---- claim / dispute ------------------+
+Platform --createEscrow--> Escrow --recordOutcome--> Reputation <--recordOutcome-- other reporters
+                            ^  ^                         |
+Buyer, seller --------------+  +-- Arbiter               +--> anyone can read
 ```
 
-## Contracts
+## Deal states
 
-### Profile
+```
+Created --accept--> Accepted --fund--> Funded --markDelivered--> Delivered --release or claim--> Completed
+   |                   |                 |                           |
+   +------cancel-------+                 +-- refund or reclaim       +-- raiseDispute --> Disputed
+                |                                   |                                        |
+            Cancelled                           Refunded                  arbiter rules, or even split
+                                                                                             |
+                                                                                         Resolved
+```
 
-One profile per address. Stores a unique username (3 to 32 bytes) and a profile URI pointing to off-chain data (IPFS or Arweave).
+While the contract holds the money (Funded, Delivered or Disputed), the buyer can always release and the seller can always refund.
 
-- `createProfile(username, profileURI)`
-- `updateProfile(newProfileURI)`
-- `getProfile(user)`, `hasProfile(user)`, `ownerOfUsername(username)`
+## Design choices
 
-### Reputation
+- **The arbiter is fixed when a deal opens,** and can never be the platform. The platform's key sits on a server, so if it is stolen the thief can open unwanted offers but cannot settle anything.
+- **Delivery is marked on-chain.** That lets the contract tell "nothing was delivered", which returns the full amount, from "the delivery is contested", which goes to the arbiter.
+- **Only the buyer can dispute.** A seller does not need to: if the buyer does nothing, the seller collects.
+- **A failed reputation write never blocks a payout.** The contract logs `ReputationSkipped` and pays anyway.
+- **A payout that is refused is kept for later,** so a hostile wallet cannot block a deal.
+- **`Reputation` has two kinds of reporter.** A platform reporter is tied to one platform. A protocol reporter, such as the escrow, serves every platform and takes the platform from the deal. The owner should only approve audited contracts as protocol reporters.
+- **Ownership can be transferred in two steps but not given up,** because nobody could then approve or remove anyone.
 
-Stores, per user:
+## App, server and names
 
-- a portable score across all platforms,
-- a score earned on each platform,
-- a count of recorded outcomes.
+| Part | What it does |
+| --- | --- |
+| `app/` | Static web app. Reads the chain directly, and every money action is signed in the user's wallet |
+| `worker/` | Cloudflare Worker. Opens deals, stores readable terms and delivery notes, and writes ENS records |
+| ENS | `username.imshubs.eth` resolves to the member's wallet and lists the contracts in use |
 
-Scores never go below zero.
+**If a part fails:**
 
-Access control:
+| Part | What the app does |
+| --- | --- |
+| Server | Lists deals from the chain and uses the copy of the terms kept in the browser. New deals wait |
+| Server storage | Either side's copy can be put back, because the server accepts only text that matches the on-chain hash |
+| ENS | Finds members through the Profile contract |
+| A network endpoint | The app and the server both move to the next one |
 
-- The owner (two-step transfer) approves and removes platforms and authorises reporters.
-- Only an authorised reporter, normally the Escrow contract, can call `recordOutcome`.
-- A write is accepted only for an approved platform.
-
-Every write emits `ReputationUpdated(user, platform, delta, contextHash, newScore)`. The `contextHash` is the hash of the deal terms. A future indexer can use it to attach richer off-chain history without extra gas on-chain.
-
-### Escrow
-
-Native ETH escrow. States: `Created`, `Funded`, `Completed`, `Disputed`, `Resolved`, `Cancelled`.
-
-| Function | Who | Effect |
-| --- | --- | --- |
-| `createEscrow` | approved platform | Opens a deal for a buyer and seller. |
-| `fundEscrow` | buyer | Deposits the exact amount and starts the release clock. |
-| `cancel` | buyer or platform | Cancels an unfunded deal. |
-| `release` | buyer | Pays the seller. Both sides gain reputation. |
-| `claimAfterDeadline` | seller | Collects if the buyer neither released nor disputed in time. |
-| `raiseDispute` | buyer (before the deadline) or seller | Moves the deal to `Disputed`. |
-| `resolveDispute` | the deal's platform | Pays the winner. Winner gains, loser loses reputation. |
-| `claimExpiredDispute` | buyer or seller | If the platform never resolves, splits funds evenly. No reputation change. |
-| `withdraw` | any address | Collects payouts that could not be pushed. |
-
-Reputation changes: +10 each for a completed deal, +5 for winning a dispute, -20 for losing one.
-
-## Trust assumptions
-
-- The registry owner chooses which platforms are approved.
-- The platform that opens a deal also resolves its disputes. Users who do not trust a platform's judgement can see the platform's name on every reputation record and weigh it accordingly.
-- A failure in the reputation registry never blocks a payout. If recording reputation fails, the funds still move.
-- The contracts are unaudited.
-
-## Planned
-
-- Token (ERC-20) escrow.
-- Off-chain reputation history (Arweave) built from `contextHash`.
-- Decay of old scores for inactive users.
-- Stake or other protections against fake accounts.
-- Multi-chain reputation.
+Requests signed for the server expire after 10 minutes and work once. The server has a limit per wallet and a daily limit for everyone, and `/status` shows whether its wallets are running low.

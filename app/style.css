@@ -110,8 +110,8 @@ main { max-width:1120px; margin:0 auto; padding:1.6rem 1.2rem 3rem; min-height:7
 .chips { display:flex; gap:.35rem; flex-wrap:wrap; margin-top:.35rem; }
 .chip, .tag { display:inline-block; padding:.16rem .6rem; border-radius:99px; font-size:.76rem; font-weight:700; background:var(--accent-soft); color:var(--accent); }
 .chip.good, .tag.Completed, .tag.Resolved { background:var(--ok-soft); color:var(--ok); }
-.tag.Disputed, .tag.Cancelled { background:var(--bad-soft); color:var(--bad); }
-.tag.Funded { background:#e8f1fd; color:#1d5fbf; }
+.tag.Disputed, .tag.Cancelled, .tag.Refunded { background:var(--bad-soft); color:var(--bad); }
+.tag.Funded, .tag.Delivered { background:#e8f1fd; color:#1d5fbf; }
 dl, .kv { display:grid; grid-template-columns:9rem 1fr; gap:.45rem .9rem; margin:0; font-size:.92rem; }
 dt { color:var(--mute); } dd { margin:0; word-break:break-word; }
 .mono { font-family:ui-monospace, Menlo, monospace; font-size:.84rem; word-break:break-all; }
@@ -127,7 +127,7 @@ dt { color:var(--mute); } dd { margin:0; word-break:break-word; }
 /* Deals */
 .deal-head { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; margin-bottom:.9rem; }
 .deal-head strong { font-size:1.05rem; } .deal-head small { color:var(--mute); }
-.track { display:grid; grid-template-columns:repeat(4,1fr); gap:.4rem; margin:0 0 1rem; padding:0; list-style:none; }
+.track { display:grid; grid-template-columns:repeat(5,1fr); gap:.4rem; margin:0 0 1rem; padding:0; list-style:none; }
 .track li { font-size:.78rem; font-weight:600; color:var(--mute); padding-top:.5rem; border-top:3px solid var(--line); }
 .track li.done { color:var(--accent); border-top-color:var(--accent); }
 .track li.bad { color:var(--bad); border-top-color:var(--bad); }
@@ -232,3 +232,21 @@ pre code { background:none; color:inherit; padding:0; }
 .livepill i { width:8px; height:8px; border-radius:50%; background:#16a34a; display:inline-block; }
 #deal-list[data-filter="buyer"] > [data-role="seller"], #deal-list[data-filter="seller"] > [data-role="buyer"] { display:none; }
 @media (max-width:640px) { .deals-head h2 { width:100%; } }
+
+/* Deal details, dispute statements and the track record */
+.block { display:block; }
+.guide { margin:.9rem 0 0; }
+.notice { background:var(--warn-soft); border-color:#f1d58f; }
+.deliver textarea { width:100%; resize:vertical; font:inherit; padding:.7rem .8rem; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); }
+.deliver textarea:focus { outline:2px solid var(--accent-2); outline-offset:1px; }
+.v-result.ok { color:var(--ok); } .v-result.bad { color:var(--bad); }
+.agent p { margin:.35rem 0; }
+.statements { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; margin-top:.9rem; }
+.statements > div { background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:.7rem .9rem; min-width:0; }
+.statements p { margin:.3rem 0 0; overflow-wrap:anywhere; }
+dl.record { grid-template-columns:1fr auto; margin-top:.9rem; }
+dl.record dt { margin-top:0; }
+dl.record dd { text-align:right; font-weight:700; }
+.profile-body dl.record { margin:0 0 1.2rem; }
+@media (max-width:640px) { .statements { grid-template-columns:1fr; } .track li { font-size:.7rem; } }
+@media (max-width:520px) { dl.record { grid-template-columns:1fr auto; gap:.45rem .9rem; } nav { gap:0; } nav button { flex:1 1 auto; min-width:0; padding:.5rem .25rem; font-size:clamp(.78rem, 3.6vw, .92rem); } }

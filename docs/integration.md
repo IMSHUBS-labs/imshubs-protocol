@@ -1,109 +1,78 @@
 # Integrating a platform
 
-This guide is for any business that wants to use portable reputation: a payments provider, a rental or real estate platform, a freelance or trade platform, or a marketplace. There are three ways in, and you can use one or all of them.
-
-| Path | What you do | Needs approval |
+| Path | What you do | Approval |
 | --- | --- | --- |
-| Read | Look up a user's score and outcome count before you trust them | No |
-| Report | Record outcomes from your own system (paid on time, tenancy completed, job delivered) | Yes |
-| Escrow | Use the Imshubs escrow, which reports outcomes for you | Yes |
+| Read | Look up a record before you trust someone | Not needed |
+| Report | Record outcomes from your own system | Needed |
+| Escrow | Open deals that report their own outcomes | Needed |
 
-## Read a score (no approval needed)
+To ask for test network approval, message us on [Discord](https://discord.gg/UQkSV7xhTT) with your platform's name and wallet address. For the escrow, also send the wallet of the person who will rule on your disputes.
 
-Resolve the member's ENS name, then read the `Reputation` contract. On Sepolia, with viem:
+Addresses are in [deployments/sepolia.json](../deployments/sepolia.json). The function lists below come from [app/abi.js](../app/abi.js), which you can copy.
 
-```ts
-const address = await client.getEnsText({ name: "tunde.imshubs.eth", key: "imshubs.address" });
-const score = await client.readContract({ address: REPUTATION, abi, functionName: "getReputation", args: [address] });
-const outcomes = await client.readContract({ address: REPUTATION, abi, functionName: "getOutcomeCount", args: [address] });
+## Read a record
+
+With viem, and `app/abi.js` and `deployments/sepolia.json` copied next to your file:
+
+```js
+import { createPublicClient, http, parseAbi } from "viem";
+import { sepolia } from "viem/chains";
+import { PROFILE_ABI, REPUTATION_ABI } from "./abi.js";
+import deployment from "./sepolia.json" with { type: "json" };
+
+const client = createPublicClient({ chain: sepolia, transport: http("https://ethereum-sepolia-rpc.publicnode.com") });
+const read = (address, abi, functionName, ...args) => client.readContract({ address, abi: parseAbi(abi), functionName, args });
+
+const who = await read(deployment.profile, PROFILE_ABI, "ownerOfUsername", "tunde");
+const score = await read(deployment.reputation, REPUTATION_ABI, "getReputation", who);
+const record = await read(deployment.reputation, REPUTATION_ABI, "getRecord", who);
+console.log({ who, score, record });
 ```
 
-The name's text records also carry `imshubs.reputation-contract`, so a reader can find the contract from the name alone.
+`ownerOfUsername` returns the zero address if nobody has the name.
 
-## Report outcomes from your own system
+**Read the record, not only the score.** A score of 30 from one partner means less than 30 from three. `record` holds `completed`, `disputesWon`, `disputesLost`, `defaulted` (missed deliveries), `counterparties` (different partners) and `value` (in wei). `getPlatformRecord(user, platform)` shows what was earned on one platform.
 
-The registry owner approves your platform address and allows your reporter address:
+A new user has an empty record. Decide what that means in your product, for example a smaller first deal.
+
+## Report outcomes
+
+The registry owner links your reporter wallet or contract to your platform. After that you can write for your platform and no other:
 
 ```solidity
-reputation.approvePlatform(platformAddress, "Your Platform Name");
-reputation.setReporter(reporterAddress, true);
+reputation.recordOutcome(
+    user,
+    counterparty,                   // the other side, or address(0) if there is none
+    yourPlatform,
+    IReputation.Outcome.Completed,  // or DisputeWon, DisputeLost, Defaulted
+    valueInWei,                     // or 0 if it does not apply
+    contextHash                     // hash of your own record of the deal
+);
 ```
 
-Your reporter then records outcomes. `delta` is positive for a good outcome and negative for a bad one, and `contextHash` points at your own off-chain record:
+You say what happened. The registry sets the points: 10 for a completed deal, 5 for a dispute won, and 20 lost for a dispute lost or a missed delivery. Only the first three outcomes with the same counterparty add points, but every outcome stays in the record.
 
-```solidity
-reputation.recordOutcome(user, platformAddress, 10, keccak256(abi.encode(yourRecordId)));
-```
-
-Scores never drop below zero. Every outcome emits `ReputationUpdated`, so anyone can audit what was reported and by which platform.
+These records are public and permanent. Do not report anything you would not be allowed to publish about a person.
 
 ## Use the escrow
 
-The rest of this guide covers the escrow path, where outcomes are reported automatically when a deal settles.
+Your platform opens the deal. The buyer and the seller do everything else from their own wallets.
 
-## 1. Get approved for escrow
-
-Reputation is only recorded against approved platforms. The registry owner calls:
-
-```solidity
-reputation.approvePlatform(platformAddress, "Your Platform Name");
+```js
+await escrow.write.createEscrow([buyer, seller, amountInWei, termsHash, deliverySeconds, releaseSeconds]);
 ```
 
-`platformAddress` is the address your backend or contract uses to open deals. It is also the address that resolves disputes on those deals.
+- `termsHash`: hash of the agreed terms. Include something random, so it is unique and cannot be guessed. Keep the terms, and give both sides a copy.
+- `deliverySeconds`: how long the seller has to deliver after payment. From 1 hour to 90 days.
+- `releaseSeconds`: how long the buyer has to check after delivery. The same limits apply.
 
-## 2. Open a deal
+| Who | Can call |
+| --- | --- |
+| Seller | `acceptDeal`, `markDelivered`, `refund`, `claimAfterDeadline`, `answerDispute` |
+| Buyer | `fundEscrow`, `release`, `raiseDispute`, `reclaimUndelivered` |
+| Arbiter | `resolveDispute`, once the seller has answered or the response time has passed |
+| Buyer or seller | `claimExpiredDispute`, if the arbiter did not rule in time |
+| Buyer, seller or platform | `cancel`, before payment. Anyone can after the offer expires |
+| Anyone owed money | `withdraw`, if a payment to them could not be delivered |
 
-When a buyer and seller agree, your platform opens the escrow:
-
-```ts
-const escrowId = await escrow
-  .connect(platform)
-  .createEscrow(buyer, seller, amountInWei, termsHash, releaseWindowSeconds);
-```
-
-- `termsHash` is a hash of the agreed terms (order details, delivery, price). Keep the full terms off-chain.
-- `releaseWindowSeconds` is how long the buyer has, after funding, to release or dispute. Minimum one hour.
-
-## 3. The buyer funds, then releases
-
-```ts
-await escrow.connect(buyer).fundEscrow(escrowId, { value: amountInWei });
-// ...once the buyer is satisfied
-await escrow.connect(buyer).release(escrowId);
-```
-
-Funds are held by the escrow contract. Your platform never holds them.
-
-## 4. Handle disputes
-
-Either side can raise a dispute with `raiseDispute(escrowId, reason)`. Your platform reviews it and calls:
-
-```ts
-await escrow.connect(platform).resolveDispute(escrowId, winnerAddress);
-```
-
-If your platform does not resolve within the resolution window, either side can trigger an even split with `claimExpiredDispute`.
-
-## 5. Read reputation
-
-Reputation can be read for any address, including users who have never traded on your platform.
-
-```ts
-const score = await reputation.getReputation(user);                       // portable score
-const onYours = await reputation.getPlatformReputation(user, platform);   // earned on one platform
-const outcomes = await reputation.getOutcomeCount(user);                  // number of recorded outcomes
-```
-
-From a contract, use the interface:
-
-```solidity
-import {IReputation} from "./interfaces/IReputation.sol";
-
-uint256 score = IReputation(reputationAddress).getReputation(user);
-```
-
-## Things to know
-
-- A new user has a score of zero. Decide in your own product what that means, for example a limit on deal size until a user has some history.
-- Scores from other platforms are a signal, not a guarantee. The per-platform score lets you weigh where a reputation was earned.
-- The contracts are unaudited and currently intended for testnet use.
+Your platform cannot be the buyer, seller or arbiter of its own deals. `getDeal(id)` returns everything about a deal. Its `deadline` always means the end of the current step.
