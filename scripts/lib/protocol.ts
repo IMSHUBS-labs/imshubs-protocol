@@ -13,7 +13,7 @@ export const deploymentFile = (name: string) => path.join(__dirname, "..", "..",
 export const readDeployment = (name: string) => JSON.parse(fs.readFileSync(deploymentFile(name), "utf8"));
 export const writeDeployment = (name: string, data: unknown) => fs.writeFileSync(deploymentFile(name), JSON.stringify(data, null, 2) + "\n");
 
-export interface Terms { item: string; quantity: number; maxDays: number; ref: string }
+export interface Terms { item: string; quantity: number; maxDays: number; doneWhen?: string; proof?: string; ref: string }
 export interface Delivery { item: string; quantity: number; fileHash?: string }
 export const hashTerms = (terms: Terms) => ethers.id(canonicalTerms(terms));
 export const hashDelivery = (delivery: Delivery) => ethers.id(canonicalDelivery(delivery));

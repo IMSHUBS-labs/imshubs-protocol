@@ -4,6 +4,7 @@ import { createPublicClient, createWalletClient, defineChain, http, parseEther }
 import { mnemonicToAccount } from "viem/accounts";
 import fs from "fs";
 import worker from "../src/index.js";
+import { PRACTICE_PLATFORMS } from "../../app/practice.js";
 
 export const rpc = "http://127.0.0.1:8545";
 export const chain = defineChain({ id: 31337, name: "local", nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [rpc] } } });
@@ -33,18 +34,23 @@ export async function startStack() {
   await send(owner, reputation, "Reputation", "setProtocolReporter", [escrow, true]);
   await send(owner, reputation, "Reputation", "approvePlatform", [platform.address, "Imshubs Demo", arbiter.address]);
 
+  // The practice record used by the demo: a second registry that the platform key can write to.
+  const practice = await deploy("Reputation", [owner.address]);
+  await send(owner, practice, "Reputation", "setProtocolReporter", [platform.address, true]);
+  for (const p of Object.values(PRACTICE_PLATFORMS)) await send(owner, practice, "Reputation", "approvePlatform", [p.address, p.name, "0x0000000000000000000000000000000000000000"]);
+
   // The same settings the deployed server uses, with the local addresses on top.
   const settings = Object.fromEntries([...fs.readFileSync("worker/wrangler.toml", "utf8").matchAll(/^([A-Z_]+) = "([^"]*)"/gm)].map((m) => [m[1], m[2]]));
   const store = new Map();
   const env = {
     ...settings, SEPOLIA_RPC_URL: `http://127.0.0.1:1,${rpc}`, // the first endpoint is dead on purpose
     CHAIN_ID: String(chain.id), PLATFORM_KEY: keyOf(platform), ENS_KEY: keyOf(owner),
-    PROFILE_ADDRESS: profile, REPUTATION_ADDRESS: reputation, ESCROW_ADDRESS: escrow,
+    PROFILE_ADDRESS: profile, REPUTATION_ADDRESS: reputation, ESCROW_ADDRESS: escrow, PRACTICE_REPUTATION_ADDRESS: practice,
     STORE: { get: async (k) => store.get(k) ?? null, put: async (k, v) => void store.set(k, v) },
   };
   const call = async (method, path, body) => {
     const res = await worker.fetch(new Request(`http://w${path}`, { method, body: body ? JSON.stringify(body) : undefined }), env);
     return { status: res.status, data: await res.json() };
   };
-  return { profile, reputation, escrow, env, store, call };
+  return { profile, reputation, escrow, practice, env, store, call };
 }

@@ -16,6 +16,14 @@ describe("Buyer agent rules", function () {
     expect(action({ item: "other item", quantity: 4 })).to.equal("dispute");
   });
 
+  it("asks for proof when the terms need some and none was given", function () {
+    const needsProof = { ...terms, proof: "The final file" };
+    expect(evaluateDelivery(needsProof, { item: "market report", quantity: 4 }).action).to.equal("ask");
+    expect(evaluateDelivery(needsProof, { item: "market report", quantity: 4, note: "https://example.com/report" }).action).to.equal("release");
+    expect(evaluateDelivery(needsProof, { item: "market report", quantity: 4, fileHash: "0x01" }).action).to.equal("release");
+    expect(evaluateDelivery(needsProof, { item: "market report", quantity: 1 }).action).to.equal("dispute");
+  });
+
   it("does not guess when the details are missing", function () {
     expect(action(null)).to.equal("wait");
   });

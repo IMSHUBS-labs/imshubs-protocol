@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Imshubs: the trust layer for commerce</title>
+<title>Imshubs: a reputation that moves with you</title>
 <meta name="description" content="A portable profile and reputation for every person and business, tied to their own wallet and open for any platform to build on.">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="stylesheet" href="style.css">
@@ -14,9 +14,9 @@
     <a class="brand" href="#" data-tab="discover"><img src="logo.png" alt="" class="logo"><strong>Imshubs</strong></a>
     <nav aria-label="Main">
       <button data-tab="discover" class="on">Discover</button>
-      <button data-tab="account">Account</button>
+      <button data-tab="build">Build</button>
       <button data-tab="deals">Deals</button>
-      <button data-tab="build">Developers</button>
+      <button data-tab="account">Account</button>
     </nav>
     <div class="top-right">
       <span class="net"><i></i>Sepolia</span>
@@ -40,12 +40,13 @@
   <section id="discover">
     <div class="hero">
       <div class="hero-grid"><div>
-      <p class="eyebrow">Open protocol · live on Sepolia</p>
-      <h1>The trust layer for commerce.</h1>
-      <p class="lead">Your reputation should move with you. Today every platform keeps its own ratings, and a good record resets to zero on the next one. Imshubs gives every person and business one profile and track record tied to their own wallet, which any platform can read and developers can build on.</p>
+      <p class="eyebrow">Open protocol · test network</p>
+      <h1>Your reputation should move with you.</h1>
+      <p class="lead">Today every platform keeps its own ratings, and a good record resets to zero on the next one. Imshubs is a shared layer under them all: one profile and one track record, tied to the person's own wallet. Any platform can read it, and developers can build on it.</p>
       <div class="hero-cta">
-        <button id="cta-start">Create your profile</button>
-        <button class="alt" data-tab="build">For platforms</button>
+        <a class="btnlink" id="see-it-move" href="move.html">See it move</a>
+        <button class="alt" data-tab="build">Build with it</button>
+        <button class="alt" id="cta-start">Create your profile</button>
       </div>
       </div>
       <aside id="hero-card" class="hero-card" hidden></aside>
@@ -59,10 +60,20 @@
       <p id="livebar" class="livebar" aria-label="Live on Sepolia"></p>
     </div>
 
-    <div class="steps3">
-      <div><span class="num">1</span><h4>Create a profile</h4><p>A username on-chain and a name like <code>you.imshubs.eth</code> that points to your wallet.</p></div>
-      <div><span class="num">2</span><h4>Earn a record</h4><p>Escrow deals are the first way. The seller accepts, the buyer funds the contract, and the result is recorded when the deal settles.</p></div>
-      <div><span class="num">3</span><h4>Carry your reputation</h4><p>Completed deals and losses are both recorded against your address. Anyone can read them before trusting you.</p></div>
+    <div class="section-head"><h2>One record under every platform</h2><p>A platform writes what happened. The blockchain keeps it under the user's wallet. The next platform reads it.</p></div>
+    <div class="layers">
+      <div class="layer uses">
+        <div class="live"><b>Escrow deals</b><small>Live on the test network. The first use case</small></div>
+        <div><b>Work platforms</b><small>Freelancers bring their history with them</small></div>
+        <div><b>Online shops</b><small>A new seller is not a stranger</small></div>
+        <div><b>AI agents</b><small>Check an agent before giving it work</small></div>
+      </div>
+      <div class="layer-link" aria-hidden="true"><span>write results</span><span>read records</span></div>
+      <div class="layer core">
+        <div><b>Profile</b><small>One name, controlled by its owner</small></div>
+        <div><b>Reputation</b><small>Good and bad results, with the platform each one came from</small></div>
+      </div>
+      <p class="hint">Only escrow deals are running today. The others show what can be built.</p>
     </div>
 
     <div class="section-head"><h2>Find a member</h2><p>Search by name. Scores and records are read live from the chain. Members marked "demo account" were set up by us to show how it works.</p></div>
@@ -92,20 +103,28 @@
 
   <!-- Deals -->
   <section id="deals" hidden>
-    <div class="section-head"><h2>Deals</h2><p>Escrow between a buyer and a seller. The contract holds the money, and you sign every step.</p></div>
+    <div class="section-head"><h2>Escrow deals</h2><p>The first use case built on the protocol, and one way to earn a record. The contract holds the money, and you sign every step.</p></div>
     <form id="newdeal" class="panel">
-      <h3>Start a deal as the buyer</h3>
-      <label>Seller<input id="d-seller" placeholder="ENS name or 0x address, e.g. ngozi" autocomplete="off"></label>
-      <div id="d-seller-check" class="seller-check" aria-live="polite"></div>
+      <h3>Start a deal</h3>
+      <div id="d-replacing" class="replacing" hidden><span>You are changing deal <b id="d-replacing-id"></b>. It is cancelled after the new one opens.</span><button type="button" class="alt" id="d-replacing-stop">Stop</button></div>
+      <div class="seg" id="d-role" role="group" aria-label="Your side of the deal"><button type="button" data-role="buyer">I am buying</button><button type="button" data-role="seller">I am selling</button></div>
+      <p class="hint" id="d-role-hint"></p>
+      <label><span id="d-other-label">Seller</span><input id="d-other" placeholder="ENS name or 0x address, e.g. ngozi" autocomplete="off"></label>
+      <div id="d-other-check" class="seller-check" aria-live="polite"></div>
+      <label>Start from a template<select id="d-template"></select></label>
       <label>What is being delivered<input id="d-item" placeholder="e.g. market report"></label>
+      <label>It is done when<textarea id="d-done" rows="3" placeholder="What the buyer can check, e.g. covers 4 regions and opens as a PDF"></textarea></label>
+      <label>Proof of delivery<textarea id="d-proof" rows="2" placeholder="e.g. the final file, a link, or a tracking number"></textarea></label>
       <p id="d-server" class="seller-check warn" hidden>The Imshubs server is not answering, so new deals cannot be opened right now.</p>
-      <div class="row">
+      <div class="row four">
         <label>Quantity<input id="d-qty" type="number" min="1" placeholder="4"></label>
         <label>Deliver within (days)<input id="d-days" type="number" min="1" placeholder="7"></label>
+        <label>Revisions included<input id="d-rev" type="number" min="0" step="1" placeholder="0"></label>
         <label>Amount (ETH)<input id="d-amt" type="number" step="any" placeholder="0.005"></label>
       </div>
       <p class="hint" id="d-amt-hint"></p>
-      <button>Open deal</button>
+      <p class="hint">An arbiter can judge only what is written here, so be specific. Terms are public: leave out private details. By opening or accepting a deal, both sides accept the platform's policy. <button type="button" class="textlink" id="d-policy"></button></p>
+      <button id="d-open">Open deal</button>
     </form>
     <div class="section-head deals-head"><h2>Your deals</h2>
       <div class="seg" id="deal-filter" role="group" aria-label="Show deals"><button type="button" class="on" data-f="all">All</button><button type="button" data-f="buyer">As buyer</button><button type="button" data-f="seller">As seller</button><button type="button" id="filter-arbiter" data-f="arbiter" hidden>As arbiter</button></div>
@@ -115,7 +134,7 @@
 
   <!-- Developers -->
   <section id="build" hidden>
-    <div class="section-head"><h2>Build on the trust layer</h2><p>Imshubs is infrastructure, not a marketplace. Any business can read the layer or report into it.</p></div>
+    <div class="section-head"><h2>Build with Imshubs</h2><p>Imshubs is a protocol, not a marketplace. Your product stays yours. It reads the shared record, and adds to it once approved.</p></div>
     <div class="paths">
       <div class="panel"><span class="chip">Read</span><h4>Check before you trust</h4><p>Look up a member and read their score and full record, losses included. Open to anyone, no approval.</p></div>
       <div class="panel"><span class="chip">Report</span><h4>Add your own outcomes</h4><p>Record results from your own system, such as a delivered job. You say what happened and the contract sets the points. Needs approval, and you can only write for your own platform.</p></div>
@@ -142,7 +161,7 @@ const record = await client.readContract({ address: REPUTATION, abi: reputationA
 <footer class="foot">
   <div class="foot-inner">
     <div><img src="logo.png" alt="" class="logo sm"> <b>Imshubs</b> <span class="muted">Independent Market System Hubs</span></div>
-    <div class="muted">Test network only. Contracts are unaudited. The server only opens deals. It cannot take or move your funds. Disputes are ruled by the arbiter named on each deal.</div>
+    <div class="muted">Test network only. Contracts are unaudited. The server opens deals and runs the practice demo. It cannot take or move your funds. Disputes are ruled by the arbiter named on each deal.</div>
     <div class="links"><a href="https://github.com/IMSHUBS-labs/imshubs-protocol" target="_blank" rel="noopener">Source</a><a href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/evidence.md" target="_blank" rel="noopener">Evidence</a><a href="#" id="qr-connect" hidden>Connect a phone wallet by QR</a></div>
   </div>
 </footer>

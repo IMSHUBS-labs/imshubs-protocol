@@ -90,14 +90,16 @@ with sync_playwright() as p:
 
     deals_as(BUYER)
     def seller_check(value, cls, text=""):
-        page.fill("#d-seller", value); page.wait_for_selector(f"#d-seller-check.{cls}:has-text('{text}')")
+        page.fill("#d-other", value); page.wait_for_selector(f"#d-other-check.{cls}:has-text('{text}')")
     seller_check("tunde", "good", "Verified member"); shot("04-new-deal"); ok("name found through the Profile contract when ENS cannot answer")
     seller_check("nobody.imshubs.eth", "bad"); seller_check("0x000000000000000000000000000000000000dEaD", "warn"); ok("unknown sellers are flagged")
     page.wait_for_selector("#d-amt-hint:has-text('Between')"); ok("limits: " + page.inner_text("#d-amt-hint"))
 
+    def write_terms(other, item, done="Covers four regions and opens as a PDF", proof="The final file"):
+        for box, value in {"#d-other": other, "#d-item": item, "#d-done": done, "#d-proof": proof, "#d-rev": "1", "#d-qty": "4", "#d-days": "7", "#d-amt": "0.005"}.items(): page.fill(box, value)
     def open_deal(item):
-        page.fill("#d-seller", SELLER); page.fill("#d-item", item); page.fill("#d-qty", "4"); page.fill("#d-days", "7"); page.fill("#d-amt", "0.005")
-        page.click("#newdeal button"); page.wait_for_selector("#modal:not([hidden])")
+        write_terms(SELLER, item)
+        page.click("#d-open"); page.wait_for_selector("#modal:not([hidden])")
         if item == "Market report": shot("05-confirm-open")
         confirm(); tag("Waiting for seller")
     def fund(item):
@@ -108,6 +110,7 @@ with sync_playwright() as p:
         deals_as(SELLER)
         page.fill(f"{NEWEST} .v-qty", quantity)
         if file: page.set_input_files(f"{NEWEST} .v-file", file)
+        else: page.fill(f"{NEWEST} .v-note", "https://example.com/files")
         step("Mark as delivered"); tag("Buyer is checking")
 
     # ---------- 1. the usual path, with a delivered file ----------
@@ -119,6 +122,7 @@ with sync_playwright() as p:
     deals_as(BUYER); step("Fund 0.005 ETH into escrow"); tag("Waiting for delivery"); page.wait_for_selector("text=held in escrow"); ok("funded, with the held amount shown")
     folder = tempfile.mkdtemp(); right, wrong = os.path.join(folder, "report.txt"), os.path.join(folder, "other.txt")
     open(right, "w").write("the real report"); open(wrong, "w").write("something else")
+    deals_as(SELLER); page.fill(f"{NEWEST} .v-qty", "4"); press("Mark as delivered"); page.wait_for_selector("#status .bad:has-text('Add the proof')"); ok("a delivery needs the proof the terms ask for")
     deliver(file=right); ok("delivered with a file fingerprint")
     watch.wait_for_selector("text=Buyer agent check", timeout=30000); ok("the open window updated by itself")
     watch.click("#deal-filter [data-f=seller]"); assert watch.locator("#deal-list > [data-role=buyer]:visible").count() == 0; ok("deal filter works"); watch.close()
@@ -146,14 +150,27 @@ with sync_playwright() as p:
     fund("Silent arbiter"); deliver(); deals_as(BUYER); page.fill(f"{NEWEST} textarea", "Wrong files"); step("Dispute"); later(5 * DAY)
     deals_as(BUYER); step("Claim even split"); tag("Resolved"); ok("even split after a silent arbiter")
 
-    # ---------- 4. the server goes down ----------
+    # ---------- 4. the seller writes the offer, terms change, templates and the policy ----------
+    deals_as(SELLER); page.click("#d-role [data-role=seller]"); page.select_option("#d-template", "design")
+    page.fill("#d-other", BUYER); page.fill("#d-amt", "0.005"); page.click("#d-open"); page.wait_for_selector("#status .bad:has-text('Fill in every blank')"); shot("14-template"); ok("a template blank cannot be left in the terms")
+    write_terms(BUYER, "Logo design", done="A blue logo that opens as SVG and PNG", proof="The SVG and PNG files")
+    page.click("#d-open"); page.wait_for_selector("#modal:not([hidden])"); shot("15-confirm-offer"); confirm(); tag("Waiting for payment"); ok("a seller sent and confirmed an offer in one go")
+    deals_as(BUYER); page.wait_for_selector("text=The seller sent you this offer"); shot("16-buyer-reads-offer")
+    page.click(f"{NEWEST} .v-policy"); page.wait_for_selector("#modal .policy:has-text('The terms written on a deal decide')"); page.click("#modal-confirm"); page.wait_for_selector("#modal", state="hidden"); ok("the policy both sides accept can be read")
+    old = page.get_attribute(f"{NEWEST} .deal-head >> xpath=..", "data-deal")
+    press("Suggest changes"); page.wait_for_selector("#d-replacing:not([hidden])"); assert page.input_value("#d-done") == "A blue logo that opens as SVG and PNG"
+    page.fill("#d-amt", "0.004"); page.wait_for_selector("#d-other-check.good"); page.click("#d-open"); page.wait_for_selector("#modal:not([hidden])"); confirm(); tag("Waiting for seller")
+    page.wait_for_selector(f"#deal-list [data-deal='{old}'] .tag:text-is('Cancelled')"); page.wait_for_selector(f"{NEWEST} dd:text-is('Deal #{old}')"); ok("changed terms opened a new deal and cancelled the old one")
+    deals_as(SELLER); step("Accept deal"); tag("Waiting for payment"); deals_as(BUYER); step("Fund 0.004 ETH into escrow"); tag("Waiting for delivery"); ok("and it carries on as usual")
+
+    # ---------- 5. the server goes down ----------
     fund("Server down job"); before = list(errors)
     urllib.request.urlopen(SERVER + "/__down").read()
     deals_as(BUYER); page.wait_for_selector("text=The Imshubs server is not answering"); page.wait_for_selector("text=Server down job"); shot("11-server-down")
     step("Release anyway"); tag("Completed"); ok("server down: deals read from the chain, terms from this browser, payment released")
     urllib.request.urlopen(SERVER + "/__up").read(); errors[:] = before; deals_as(BUYER)
 
-    # ---------- 5. profile, developers, wallet ----------
+    # ---------- 6. profile, developers, wallet ----------
     page.click("nav [data-tab=discover]"); page.fill("#q", SELLER); page.click("#search button"); page.wait_for_selector("#card .timeline li")
     record = page.inner_text("#card dl.record").replace("\n", " "); shot("12-profile"); ok("seller record: " + record)
     assert "Not delivered 1" in " ".join(record.split()) and "Disputes lost 1" in " ".join(record.split())
@@ -163,15 +180,34 @@ with sync_playwright() as p:
     current["account"] = BUYER; page.reload()
     page.evaluate("const r = window.ethereum.request; window.ethereum.request = (a) => a.method === 'personal_sign' ? new Promise(() => {}) : r.call(window.ethereum, a); null")
     page.click("#connect"); page.wait_for_function("document.getElementById('connect').textContent.includes('amaka')"); page.click("nav [data-tab=deals]")
-    page.fill("#d-seller", SELLER); page.fill("#d-item", "stuck test"); page.fill("#d-qty", "1"); page.fill("#d-days", "3"); page.fill("#d-amt", "0.001")
-    page.click("#newdeal button"); page.click("#modal-confirm"); page.wait_for_selector("#m-result:has-text('Still waiting')", timeout=40000)
+    write_terms(SELLER, "stuck test")
+    page.click("#d-open"); page.click("#modal-confirm"); page.wait_for_selector("#m-result:has-text('Still waiting')", timeout=40000)
     page.click("#m-cancel"); page.wait_for_selector("#modal", state="hidden"); ok("stuck wallet: a way out appears and works")
     connect_as(BUYER)
     if page.is_hidden("#wallet-menu"): page.click("#connect")
     page.wait_for_selector("#wallet-menu:not([hidden])"); page.click("#wm-disconnect")
     page.wait_for_function("document.getElementById('connect').textContent === 'Connect wallet'"); ok("disconnected")
 
-    # ---------- 6. phone: nothing may run off the side of the screen ----------
+    # The home page with members: the example at the top is always the first demo account.
+    home = new_page(browser)
+    with urllib.request.urlopen(APP + "config.json") as r: config = {**json.load(r), "demoMembers": ["tunde.imshubs.eth", "amaka.imshubs.eth"]}
+    home.route("**/config.json", lambda route: route.fulfill(json=config)); home.reload()
+    home.wait_for_selector("#hero-card:not([hidden]):has-text('tunde')"); home.wait_for_selector("#directory .member .score >> nth=1"); shot("18-home-members", home)
+    assert home.locator("#hero-card .avatar.drawn svg").count() == 1; home.close(); ok("home shows the chosen member and its avatar")
+
+    # ---------- 7. see it move: no wallet, one record, two platforms ----------
+    move = new_page(browser); assert move.is_visible("#see-it-move"); move.click("#see-it-move"); move.wait_for_url("**/move.html")
+    move.click("#site-b [data-connect]"); move.wait_for_selector("#site-b .locked:has-text('Needs 1 completed job')"); ok("a new visitor is unknown to Platform B, and its bigger job is locked")
+    move.evaluate("localStorage.clear()"); move.reload(); move.wait_for_selector("#site-a [data-connect]:not([disabled])")
+    move.click("#site-a [data-connect]"); assert move.locator("#site-a [data-result]:not([disabled])").count() == 0; ok("nothing can be reported before the visitor allows it")
+    move.click("#site-a [data-allow]"); move.click("#site-a [data-job=logo][data-result=delivered]"); move.wait_for_selector("#ledger .timeline li:has-text('Design a logo')")
+    assert move.is_hidden("#after"); move.click("#site-b [data-connect]"); move.wait_for_selector("#site-b .hello:has-text('including work on Platform A')"); assert move.locator("#site-b .locked").count() == 0
+    assert move.is_visible("#after"); shot("17-see-it-move", move); ok("Platform B knows the record from Platform A and unlocks its bigger job")
+    move.click("#site-a [data-job=flyer][data-result=missed]"); move.wait_for_selector("#site-b .locked"); move.wait_for_selector("#site-b .hello:has-text('1 job not delivered')"); ok("a missed job on Platform A follows the visitor too")
+    move.reload(); move.wait_for_selector("#ledger .timeline li >> nth=1"); ok("the record is still there after a reload")
+    move.click("#restart"); move.wait_for_selector("#ledger .hint:has-text('Empty')"); ok("a visitor can start again with a new wallet"); move.close()
+
+    # ---------- 8. phone: nothing may run off the side of the screen ----------
     phone = new_page(browser, 390, 844, SELLER); phone.click("#connect"); phone.wait_for_function("document.getElementById('connect').textContent.includes('tunde')")
     # Phones differ in font width, so this is checked with a wide font too.
     phone.add_style_tag(content="body, button { font-family: 'DejaVu Sans', Verdana, sans-serif !important; }") if not SHOTS else None
@@ -181,6 +217,10 @@ with sync_playwright() as p:
         assert wide <= 0, f"{name} is {wide}px too wide on a phone"
         cut = phone.evaluate("[...document.querySelectorAll('nav button')].filter((b) => b.getBoundingClientRect().right > innerWidth).length")
         assert cut == 0, "a menu item is cut off on a phone"
+    phone.goto(APP + "move.html"); phone.wait_for_selector("#site-a [data-connect]:not([disabled])")
+    phone.add_style_tag(content="body, button { font-family: 'DejaVu Sans', Verdana, sans-serif !important; }") if not SHOTS else None
+    phone.click("#site-a [data-connect]"); phone.click("#site-b [data-connect]"); shot("phone-move", phone)
+    assert phone.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, "the demo is too wide on a phone"
     ok("no page is too wide on a phone")
     browser.close()
 

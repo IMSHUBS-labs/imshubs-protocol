@@ -8,7 +8,7 @@ import * as path from "path";
 const root = path.join(__dirname, "..");
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
 const d = read("deployments/sepolia.json");
-const { ensUniversalResolver: _old, ...current } = read("app/config.json");
+const { ensUniversalResolver: _old, practice: _practice, ...current } = read("app/config.json");
 const resolver = process.env.ENS_UNIVERSAL_RESOLVER;
 
 const config = {
@@ -20,6 +20,7 @@ const config = {
   reputation: d.reputation,
   escrow: d.escrow,
   deployBlock: d.deployBlock,
+  ...(d.practice && { practice: { reputation: d.practice, deployBlock: d.practiceBlock } }),
   demoMembers: read("deployments/sepolia-seeds.json").map((m: { name: string }) => `${m.name}.${current.ensParent}`),
 };
 fs.writeFileSync(path.join(root, "app/config.json"), JSON.stringify(config, null, 2) + "\n");
@@ -27,6 +28,7 @@ fs.writeFileSync(path.join(root, "app/config.json"), JSON.stringify(config, null
 const vars = {
   CHAIN_ID: String(config.chainId), ENS_NAME: config.ensParent, ...(resolver && { ENS_UNIVERSAL_RESOLVER: resolver }),
   PROFILE_ADDRESS: d.profile, REPUTATION_ADDRESS: d.reputation, ESCROW_ADDRESS: d.escrow,
+  ...(d.practice && { PRACTICE_REPUTATION_ADDRESS: d.practice }),
 };
 const block = Object.entries(vars).map(([k, v]) => `${k} = "${v}"`).join("\n");
 const toml = path.join(root, "worker/wrangler.toml");

@@ -1,7 +1,10 @@
 import { expect } from "chai";
 import { artifacts, ethers } from "hardhat";
 import { ESCROW_ABI, OUTCOMES, PROFILE_ABI, REPUTATION_ABI, STATES } from "../app/abi.js";
-import { canonicalDelivery, canonicalTerms, deliveryComplete, termsComplete } from "../app/policy.js";
+import { avatar } from "../app/avatar.js";
+import { LIMITS, canonicalDelivery, canonicalTerms, deliveryComplete, termsProblem } from "../app/policy.js";
+import { PRACTICE_PLATFORMS, PRACTICE_RESULTS, meetsNeeds } from "../app/practice.js";
+import { TEMPLATES } from "../app/templates.js";
 import { isUsername } from "../app/rules.js";
 import { Outcome, State } from "./helpers/setup";
 
@@ -39,12 +42,49 @@ describe("Shared app and server code", () => {
     expect(canonicalDelivery({ item: "x", quantity: 1 })).to.equal(canonicalDelivery({ item: "X", quantity: "1", fileHash: "" }));
   });
 
+  const good = { item: "x", quantity: 1, maxDays: 1, doneWhen: "it opens", proof: "the file", ref: "0x01" };
+
+  it("keeps every part of the terms in the fingerprint", () => {
+    const base = canonicalTerms(good);
+    for (const change of [{ doneWhen: "it prints" }, { proof: "a link" }, { revisions: 1 }, { offeredBy: "seller" }, { policy: "0xab" }, { replaces: "4" }]) {
+      expect(canonicalTerms({ ...good, ...change }), JSON.stringify(change)).to.not.equal(base);
+    }
+  });
+
   it("spots incomplete terms and deliveries", () => {
-    expect(termsComplete({ item: "x", quantity: 1, maxDays: 1, ref: "0x01" })).to.equal(true);
-    for (const bad of [null, { item: " ", quantity: 1, maxDays: 1, ref: "r" }, { item: "x", quantity: 0, maxDays: 1, ref: "r" }, { item: "x", quantity: 1, maxDays: "a", ref: "r" }, { item: "x", quantity: 1, maxDays: 1 }]) {
-      expect(termsComplete(bad)).to.equal(false);
+    expect(termsProblem(good)).to.equal("");
+    for (const bad of [null, { ...good, item: " " }, { ...good, quantity: 0 }, { ...good, maxDays: "a" }, { ...good, doneWhen: "" }, { ...good, proof: "" }, { ...good, ref: "" },
+      { ...good, revisions: -1 }, { ...good, doneWhen: "covers [topics]" }, { ...good, proof: "x".repeat(LIMITS.proof + 1) }]) {
+      expect(termsProblem(bad), JSON.stringify(bad)).to.not.equal("");
     }
     expect(deliveryComplete({ item: "x", quantity: 0 })).to.equal(false);
+    expect(deliveryComplete({ item: "x", quantity: 2, note: "x".repeat(LIMITS.note + 1) })).to.equal(false);
     expect(deliveryComplete({ item: "x", quantity: 2 })).to.equal(true);
+  });
+
+  it("templates fit the limits and are usable once their blanks are filled in", () => {
+    for (const t of TEMPLATES.filter((x: any) => x.id !== "blank")) {
+      const fill = (v: string) => v.replace(/\[[^\]]*\]/g, "filled");
+      expect(termsProblem({ ...t, ref: "0x01" }), t.name).to.contain("blank");
+      expect(termsProblem({ ...t, item: fill(t.item), doneWhen: fill(t.doneWhen), proof: fill(t.proof), ref: "0x01" }), t.name).to.equal("");
+    }
+  });
+
+  it("draws the same avatar for the same wallet, and different ones for different wallets", () => {
+    const wallets = Array.from({ length: 200 }, () => ethers.Wallet.createRandom().address);
+    const drawn = wallets.map((w) => avatar(w));
+    expect(avatar(wallets[0].toLowerCase())).to.equal(drawn[0]);
+    expect(new Set(drawn.map((svg) => svg.replace(/av[0-9a-f]{40}/g, ""))).size).to.be.greaterThan(190);
+    for (const svg of drawn) expect(svg).to.not.match(/undefined|NaN/);
+  });
+
+  it("practice platforms use real outcomes, and a platform's own rule reads the record", () => {
+    for (const outcome of Object.values(PRACTICE_RESULTS)) expect(OUTCOMES).to.include(outcome);
+    const addresses = Object.values(PRACTICE_PLATFORMS).flatMap((p: any) => [p.address, ...p.jobs.map((j: any) => j.client)]);
+    expect(new Set(addresses).size).to.equal(addresses.length);
+    const needs = { completed: 1, maxLosses: 0 };
+    expect(meetsNeeds(needs, { record: { completed: 0 }, losses: 0 })).to.equal(false);
+    expect(meetsNeeds(needs, { record: { completed: 1 }, losses: 0 })).to.equal(true);
+    expect(meetsNeeds(needs, { record: { completed: 5 }, losses: 1 })).to.equal(false);
   });
 });

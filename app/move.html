@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>See it move · Imshubs</title>
+<meta name="description" content="Finish a job on one platform, open another, and your record is already there.">
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="./"><img src="logo.png" alt="" class="logo"><strong>Imshubs</strong></a>
+    <div class="top-right"><a class="btnlink alt slim" href="./">Back to the protocol</a></div>
+  </div>
+</header>
+
+<main class="move">
+  <div class="move-head">
+    <h1>See a reputation move.</h1>
+    <p class="lead">Finish a job on Platform A. Then open Platform B with the same wallet and see what it already knows about you.</p>
+    <p class="hint">Both platforms are samples made by us. The record is real: each result is a transaction on the Sepolia test network, saved in a practice copy of the Reputation contract.</p>
+  </div>
+
+  <ol class="move-steps" id="steps" aria-label="Progress">
+    <li>Connect to Platform A</li><li>Finish a job</li><li>Open Platform B</li>
+  </ol>
+  <p id="problem" class="move-problem" role="alert" hidden></p>
+
+  <div class="move-grid">
+    <section class="site site-a" id="site-a" aria-label="Platform A, a sample site"></section>
+    <section class="ledger" id="ledger" aria-label="Your record on the blockchain" aria-live="polite"></section>
+    <section class="site site-b" id="site-b" aria-label="Platform B, a sample site"></section>
+  </div>
+
+  <div class="panel move-foot" id="after" hidden>
+    <h3>What just happened</h3>
+    <p class="hint">Platform A never sent anything to Platform B. Platform A wrote the result to the blockchain, and Platform B read it from there. Platform A cannot take it back or stop anyone from reading it.</p>
+    <p class="hint">In this demo each platform asks before it adds a result. Making the contract itself require that permission is planned for version 0.3.</p>
+    <div class="actions"><a class="btnlink" href="https://github.com/IMSHUBS-labs/imshubs-protocol/blob/main/docs/integration.md" target="_blank" rel="noopener">Add this to your platform</a><button class="alt" id="restart" type="button">Start again with a new wallet</button></div>
+  </div>
+</main>
+<script type="module" src="move.js"></script>
+</body>
+</html>
