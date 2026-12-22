@@ -43,6 +43,15 @@ describe("Profile", () => {
     );
   });
 
+  it("accepts only names that work as an ENS label", async () => {
+    const { profile, alice } = await loadFixture(deploy);
+    for (const bad of ["Tunde", "tun de", "tund\u0435", "-tunde", "tunde-", "tun--de", "tunde.eth", "tun_de", "---"]) {
+      expect(await profile.isValidUsername(bad), bad).to.equal(false);
+      await expect(profile.connect(alice).createProfile(bad, "x")).to.be.revertedWithCustomError(profile, "InvalidUsername");
+    }
+    for (const good of ["tunde", "tunde-2", "3d-print", "a1b"]) expect(await profile.isValidUsername(good), good).to.equal(true);
+  });
+
   it("keeps usernames unique", async () => {
     const { profile, alice, bob } = await loadFixture(deploy);
     await profile.connect(alice).createProfile("shared", "x");
