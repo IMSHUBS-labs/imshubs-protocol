@@ -249,4 +249,4 @@ dl.record dt { margin-top:0; }
 dl.record dd { text-align:right; font-weight:700; }
 .profile-body dl.record { margin:0 0 1.2rem; }
 @media (max-width:640px) { .statements { grid-template-columns:1fr; } .track li { font-size:.7rem; } }
-@media (max-width:520px) { dl.record { grid-template-columns:1fr auto; gap:.45rem .9rem; } nav button { padding-left:.6rem; padding-right:.6rem; } }
+@media (max-width:520px) { dl.record { grid-template-columns:1fr auto; gap:.45rem .9rem; } nav { gap:0; } nav button { flex:1 1 auto; min-width:0; padding:.5rem .25rem; font-size:clamp(.78rem, 3.6vw, .92rem); } }

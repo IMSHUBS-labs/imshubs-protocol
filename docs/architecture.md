@@ -1,5 +1,7 @@
 # Architecture
 
+`Profile` and `Reputation` are the core. `Escrow` is the first use case built on them, and nothing in the core depends on it.
+
 ```
 Platform --createEscrow--> Escrow --recordOutcome--> Reputation <--recordOutcome-- other reporters
                             ^  ^                         |

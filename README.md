@@ -1,8 +1,16 @@
 # IMSHUBS Protocol
 
-**Independent Market System Hubs.** An open trust layer for commerce: a profile and a track record that belong to the user, with non-custodial escrow as the first way to earn one.
+**Independent Market System Hubs.** A safe, portable profile and reputation that belong to the person who earned them. Businesses can plug into it, and developers can build on it.
 
-Reputation is stuck inside each platform. Someone who spent years earning a good record starts again at zero on the next platform, and the history stays in a company's database. IMSHUBS is not a marketplace. It is open source infrastructure that platforms can plug into, so the record moves with the person.
+Reputation is stuck inside each platform. Someone who spent years earning a good record starts again at zero on the next platform, and the history stays in a company's database. IMSHUBS keeps the profile and the record on a public network, tied to the person's own wallet, so they move with the person.
+
+| For | What it gives |
+| --- | --- |
+| **People** | One profile and one track record they carry anywhere. No platform can delete it or keep it |
+| **Businesses** | A way to check someone's record before trusting them, and to add outcomes from their own system |
+| **Developers** | Open contracts and code (MIT) to build on. Reading a record needs no approval |
+
+IMSHUBS is not a marketplace. Escrow deals are the **first use case**: a safe way to earn a record from day one. The profile and reputation work without it, and other reporters can be added.
 
 **Status:** version 0.2, on a test network. **Not audited. Do not use with real funds.**
 
@@ -15,7 +23,19 @@ Ratings and reviews record opinions. IMSHUBS records what happened to deals that
 - **Reporters say what happened, not how many points it is worth.** Each one can write only for its own platform.
 - **The same two wallets cannot keep raising each other's score.** Only their first three outcomes add points, and the record shows how few partners were involved.
 
-## How a deal works
+## The core and what sits on it
+
+| Contract | Role |
+| --- | --- |
+| [`Profile`](contracts/Profile.sol) | **Core.** A unique username and a pointer to profile details. Only its owner can create it or change the details |
+| [`Reputation`](contracts/Reputation.sol) | **Core.** The track record and score for each address, overall and per platform |
+| [`Escrow`](contracts/Escrow.sol) | **First use case.** Holds the money for a deal and reports the result. The platform that opens a deal never holds the money and cannot rule on it |
+
+People control their profile. They cannot edit their record, and neither can any platform, because a record its owner could change would be worth nothing to anyone reading it.
+
+The addresses in use are in [deployments/sepolia.json](deployments/sepolia.json).
+
+## First use case: escrow deals
 
 | Step | Who | What happens |
 | --- | --- | --- |
@@ -35,16 +55,6 @@ Ratings and reviews record opinions. IMSHUBS records what happened to deals that
 | The buyer goes quiet after delivery | The seller collects when the checking time ends |
 | The buyer disputes the delivery | The seller has 1 day to answer, then the arbiter rules |
 | The arbiter does not rule within 3 more days | Either side can split the money evenly |
-
-## Contracts
-
-| Contract | What it does |
-| --- | --- |
-| [`Reputation`](contracts/Reputation.sol) | The track record and score for each address, overall and per platform |
-| [`Escrow`](contracts/Escrow.sol) | Holds the money for a deal. The platform that opens a deal never holds it and cannot rule on it |
-| [`Profile`](contracts/Profile.sol) | A unique username and a pointer to off-chain profile data |
-
-The addresses in use are in [deployments/sepolia.json](deployments/sepolia.json).
 
 ## Try it
 

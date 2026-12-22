@@ -173,6 +173,8 @@ with sync_playwright() as p:
 
     # ---------- 6. phone: nothing may run off the side of the screen ----------
     phone = new_page(browser, 390, 844, SELLER); phone.click("#connect"); phone.wait_for_function("document.getElementById('connect').textContent.includes('tunde')")
+    # Phones differ in font width, so this is checked with a wide font too.
+    phone.add_style_tag(content="body, button { font-family: 'DejaVu Sans', Verdana, sans-serif !important; }") if not SHOTS else None
     for name in ["discover", "account", "deals", "build"]:
         phone.click(f"nav [data-tab={name}]"); phone.wait_for_timeout(1200); shot(f"phone-{name}", phone)
         wide = phone.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
