@@ -1,60 +1,46 @@
-import { createWalletClient, http, parseAbi, toHex } from "viem";
+import { createWalletClient, encodeFunctionData, http, parseAbi, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { normalize, packetToBytes } from "viem/ens";
-import { parentName, publicClient, readJson } from "./common";
+import { memberRecords } from "../../app/rules.js";
+import { parentName, publicClient, readJson, rpcUrl } from "./common";
 
-// Writes text records for each agent's username name (for example tunde.<name>) into the parent name's resolver.
-// ENSv2 serves subnames through the parent resolver, so no subname tokens are needed.
-// The wallet in DEPLOYER_PRIVATE_KEY must be the account that registered the parent name.
-//
-// Run: npm run ens:set
+// Writes the address and text records for every demo account under the parent name. It can be run
+// again at any time, for example after a new contract deployment or when ENS resets its testnet.
+// DEPLOYER_PRIVATE_KEY must be the account that registered the parent name.
+//   npm run ens:set
 
-const resolverAbi = parseAbi(["function setText(bytes name, string key, string value)"]);
+const abi = parseAbi([
+  "function setText(bytes name, string key, string value)",
+  "function setAddress(bytes name, uint256 coinType, bytes addressBytes)",
+  "function multicall(bytes[] data) returns (bytes[])",
+]);
 
 async function main() {
   const key = process.env.DEPLOYER_PRIVATE_KEY;
   if (!key) throw new Error("Set DEPLOYER_PRIVATE_KEY in .env");
-  const account = privateKeyToAccount(key.startsWith("0x") ? (key as `0x${string}`) : (`0x${key}` as `0x${string}`));
+  const account = privateKeyToAccount((key.startsWith("0x") ? key : `0x${key}`) as `0x${string}`);
   const client = publicClient();
-  const wallet = createWalletClient({ account, chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL) });
+  const wallet = createWalletClient({ account, chain: sepolia, transport: http(rpcUrl()) });
 
-  const deployment = readJson("sepolia.json");
-  const seeds: { name: string; role: string; address: string }[] = readJson("sepolia-seeds.json");
-
+  const { profile, reputation, escrow } = readJson("sepolia.json");
+  const members: { name: string; role: string; address: `0x${string}` }[] = readJson("sepolia-seeds.json");
   const resolver = await client.getEnsResolver({ name: normalize(parentName) });
-  console.log(`Parent name: ${parentName}`);
-  console.log(`Resolver:    ${resolver}`);
+  console.log(`Parent name: ${parentName}\nResolver:    ${resolver}`);
 
-  for (const { name, role, address } of seeds) {
-    const fullName = `${name}.${parentName}`;
-    const dnsName = toHex(packetToBytes(normalize(fullName)));
-    const records: Record<string, string> = {
-      "agent-context": `${name}, an Imshubs ${role} agent. Settles deals through the Imshubs Escrow contract and earns portable reputation.`,
-      "imshubs.role": role,
-      "imshubs.username": name,
-      "imshubs.profile-contract": deployment.profile,
-      "imshubs.address": address,
-      "imshubs.reputation-contract": deployment.reputation,
-      "imshubs.escrow-contract": deployment.escrow,
-      "imshubs.chain-id": "11155111",
-    };
-    for (const [recordKey, value] of Object.entries(records)) {
-      const { request } = await client.simulateContract({
-        account,
-        address: resolver,
-        abi: resolverAbi,
-        functionName: "setText",
-        args: [dnsName, recordKey, value],
-      });
-      const hash = await wallet.writeContract(request);
-      await client.waitForTransactionReceipt({ hash });
-      console.log(`${fullName}  ${recordKey} set (${hash})`);
-    }
+  for (const { name: username, role, address } of members) {
+    const full = `${username}.${parentName}`;
+    const name = toHex(packetToBytes(normalize(full)));
+    const records = memberRecords({ username, role, address, profile, reputation, escrow, chainId: sepolia.id });
+    const calls = [
+      encodeFunctionData({ abi, functionName: "setAddress", args: [name, 60n, address] }),
+      ...Object.entries(records).map(([k, v]) => encodeFunctionData({ abi, functionName: "setText", args: [name, k, String(v)] })),
+    ];
+    const { request } = await client.simulateContract({ account, address: resolver, abi, functionName: "multicall", args: [calls] });
+    const hash = await wallet.writeContract(request);
+    await client.waitForTransactionReceipt({ hash });
+    console.log(`${full} set (${hash})`);
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1,11 +1,21 @@
 {
   "compilerOptions": {
-    "target": "es2020",
+    "target": "es2022",
     "module": "commonjs",
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "strict": true,
     "skipLibCheck": true,
-    "resolveJsonModule": true
-  }
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "outDir": "dist"
+  },
+  "exclude": [
+    "app/vendor",
+    "app/vendor-src",
+    "app/app.js",
+    "node_modules",
+    "dist",
+    "worker"
+  ]
 }

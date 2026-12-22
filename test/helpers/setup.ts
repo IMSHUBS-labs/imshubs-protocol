@@ -1,15 +1,18 @@
 import { ethers } from "hardhat";
 
+import parameters from "../../deployments/parameters.json";
+import { deployProtocol } from "../../scripts/lib/protocol";
+
 export const HOUR = 3600;
 export const DAY = 24 * HOUR;
 export const AMOUNT = ethers.parseEther("1");
-export const MIN_AMOUNT = ethers.parseEther("0.001");
+export const MIN_AMOUNT = ethers.parseEther(parameters.minAmountEth);
 export const TERMS = ethers.id("terms-v1");
 export const DELIVERY = ethers.id("delivery-v1");
 export const DELIVERY_WINDOW = 5 * DAY;
 export const RELEASE_WINDOW = 7 * DAY;
-export const RESPONSE_WINDOW = 1 * DAY;
-export const RESOLUTION_WINDOW = 3 * DAY;
+export const RESPONSE_WINDOW = parameters.responseWindowSeconds;
+export const RESOLUTION_WINDOW = parameters.resolutionWindowSeconds;
 
 // IEscrow.State and IReputation.Outcome
 export const State = { Created: 0, Accepted: 1, Funded: 2, Delivered: 3, Disputed: 4, Completed: 5, Refunded: 6, Resolved: 7, Cancelled: 8 };
@@ -18,12 +21,7 @@ export const Outcome = { Completed: 0, DisputeWon: 1, DisputeLost: 2, Defaulted:
 export async function deploy() {
   const [owner, platform, arbiter, otherPlatform, otherArbiter, buyer, seller, stranger, reporter] = await ethers.getSigners();
 
-  const reputation = await ethers.deployContract("Reputation", [owner.address]);
-  const escrow = await ethers.deployContract("Escrow", [
-    await reputation.getAddress(), MIN_AMOUNT, RESPONSE_WINDOW, RESOLUTION_WINDOW,
-  ]);
-
-  await reputation.setProtocolReporter(await escrow.getAddress(), true);
+  const { reputation, escrow } = await deployProtocol(owner.address);
   await reputation.approvePlatform(platform.address, "Platform A", arbiter.address);
   await reputation.approvePlatform(otherPlatform.address, "Platform B", otherArbiter.address);
 

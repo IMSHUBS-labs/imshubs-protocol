@@ -1,217 +1,252 @@
 import {
-  createPublicClient, createWalletClient, defineChain, http, parseAbi, toHex, encodeFunctionData,
-  verifyMessage, keccak256, toBytes, parseEventLogs, isAddress, getAddress,
+  createPublicClient, createWalletClient, defineChain, encodeFunctionData, fallback, getAddress, http, isAddress,
+  isHex, keccak256, parseAbi, parseEventLogs, toBytes, toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { normalize, packetToBytes } from "viem/ens";
-import { canonicalTerms, evaluateDelivery } from "../../app/policy.js";
-import { dealMessage, deliveryMessage, claimMessage } from "../../app/messages.js";
+import { ESCROW_ABI, PROFILE_ABI, STATES } from "../../app/abi.js";
+import { canonicalDelivery, canonicalTerms, deliveryComplete, termsComplete } from "../../app/policy.js";
+import { REQUEST_LIFETIME_SECONDS, claimMessage, dealMessage } from "../../app/messages.js";
+import { contractReason } from "../../app/errors.js";
+import { DAY, isUsername, memberRecords } from "../../app/rules.js";
 
-// Imshubs worker. It holds two keys and neither can move user funds:
-//   PLATFORM_KEY  an approved platform: opens deals and resolves disputes (Escrow design).
-//   ENS_KEY       writes text records for names under the parent ENS name.
-// Users sign every money action (fund, release, dispute, withdraw) in their own wallet.
+// Imshubs server. It holds two keys:
+//   PLATFORM_KEY  an approved platform. It opens deals and nothing else: it cannot accept, fund,
+//                 release, refund or judge one. Disputes are ruled by the arbiter's own wallet.
+//   ENS_KEY       writes records for names under the parent ENS name.
+// It also keeps the readable terms and delivery notes. Their hashes are on-chain, so it cannot
+// change them, and anyone holding a copy can put it back.
 
-const escrowAbi = parseAbi([
-  "function createEscrow(address buyer, address seller, uint256 amount, bytes32 termsHash, uint64 releaseWindow) returns (uint256)",
-  "function resolveDispute(uint256 escrowId, address winner)",
-  "function getDeal(uint256 escrowId) view returns ((address platform, address buyer, address seller, uint256 amount, bytes32 termsHash, uint64 releaseWindow, uint64 releaseDeadline, uint64 disputeDeadline, uint8 state))",
-  "event EscrowCreated(uint256 indexed escrowId, address indexed platform, address indexed buyer, address seller, uint256 amount, bytes32 termsHash)",
-]);
-const profileAbi = parseAbi([
-  "function getProfile(address user) view returns ((string username, string profileURI, uint64 createdAt))",
-  "function ownerOfUsername(string username) view returns (address)",
-]);
+const escrowAbi = parseAbi(ESCROW_ABI);
+const profileAbi = parseAbi(PROFILE_ABI);
 const resolverAbi = parseAbi([
   "function setText(bytes name, string key, string value)",
+  "function setAddress(bytes name, uint256 coinType, bytes addressBytes)",
   "function multicall(bytes[] data) returns (bytes[])",
 ]);
-
-const STATE = ["Created", "Funded", "Completed", "Disputed", "Resolved", "Cancelled"];
-const DAY = 86400;
+const ETH_COIN_TYPE = 60n;
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-function cors(env) {
-  return {
-    "access-control-allow-origin": env.ALLOWED_ORIGIN || "*",
-    "access-control-allow-headers": "content-type",
-    "access-control-allow-methods": "GET,POST,OPTIONS",
-  };
-}
+const cors = (env) => ({
+  "access-control-allow-origin": env.ALLOWED_ORIGIN || "*",
+  "access-control-allow-headers": "content-type",
+  "access-control-allow-methods": "GET,POST,OPTIONS",
+});
 const json = (env, data, status = 200) =>
   new Response(JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v)), {
     status, headers: { "content-type": "application/json", ...cors(env) },
   });
 
-// ENS redeployed ENSv2 on Sepolia on 7 Dec 2026; our names live on the previous deployment.
-const PREVIOUS_ENS_UNIVERSAL_RESOLVER = "0x24e1d8e068620b647ca097f961a61055f4f42d72";
+// ---------- chain ----------
+// SEPOLIA_RPC_URL can list several endpoints separated by commas. They are tried in order.
+const transportFor = (env) => fallback(env.SEPOLIA_RPC_URL.split(",").map((u) => http(u.trim())));
 
 function chainFor(env) {
-  if (!env.CHAIN_ID || env.CHAIN_ID === "11155111") {
-    const address = env.ENS_UNIVERSAL_RESOLVER || PREVIOUS_ENS_UNIVERSAL_RESOLVER;
-    return { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver: { ...sepolia.contracts?.ensUniversalResolver, address } } };
+  if (Number(env.CHAIN_ID) !== sepolia.id) {
+    return defineChain({
+      id: Number(env.CHAIN_ID), name: "local", nativeCurrency: sepolia.nativeCurrency,
+      rpcUrls: { default: { http: env.SEPOLIA_RPC_URL.split(",") } },
+    });
   }
-  return defineChain({
-    id: Number(env.CHAIN_ID), name: "local", nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-    rpcUrls: { default: { http: [env.SEPOLIA_RPC_URL] } },
-  });
+  if (!env.ENS_UNIVERSAL_RESOLVER) return sepolia;
+  const ensUniversalResolver = { ...sepolia.contracts.ensUniversalResolver, address: env.ENS_UNIVERSAL_RESOLVER };
+  return { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver } };
 }
+const reader = (env) => createPublicClient({ chain: chainFor(env), transport: transportFor(env) });
+const accountFor = (key) => privateKeyToAccount(key.startsWith("0x") ? key : `0x${key}`);
+const signer = (env, key) => createWalletClient({ account: accountFor(key), chain: chainFor(env), transport: transportFor(env) });
 
-function clients(env, key) {
-  const transport = http(env.SEPOLIA_RPC_URL);
-  const chain = chainFor(env);
-  const publicClient = createPublicClient({ chain, transport });
-  const account = key ? privateKeyToAccount(key.startsWith("0x") ? key : `0x${key}`) : undefined;
-  const wallet = account ? createWalletClient({ account, chain, transport }) : undefined;
-  return { publicClient, wallet, account };
-}
+const readDeal = (env, id) =>
+  reader(env).readContract({ address: env.ESCROW_ADDRESS, abi: escrowAbi, functionName: "getDeal", args: [id] });
 
+// ---------- storage ----------
+// Keys carry the escrow's address, so deal numbers never clash with an earlier deployment.
+const keyFor = (env, key) => `${env.ESCROW_ADDRESS.slice(2, 10).toLowerCase()}:${key}`;
+const load = async (env, key, empty) => JSON.parse((await env.STORE.get(keyFor(env, key))) || "null") ?? empty;
+const save = (env, key, value, options) => env.STORE.put(keyFor(env, key), JSON.stringify(value), options);
+
+// ---------- limits and signatures ----------
 async function rateLimit(env, bucket, limit, windowSeconds) {
   const key = `rl:${bucket}:${Math.floor(Date.now() / 1000 / windowSeconds)}`;
-  const count = Number((await env.STORE.get(key)) || 0);
+  const count = await load(env, key, 0);
   if (count >= limit) throw new HttpError(429, "Too many requests, try again later");
-  await env.STORE.put(key, String(count + 1), { expirationTtl: windowSeconds * 2 });
+  await save(env, key, count + 1, { expirationTtl: windowSeconds * 2 });
 }
 
-async function requireSignature(address, message, signature) {
+// Checks a signed request: right wallet, not expired, not used before. Smart accounts work too.
+async function requireSigned(env, address, message, body) {
   if (!isAddress(address)) throw new HttpError(400, "Bad address");
-  const ok = await verifyMessage({ address, message, signature }).catch(() => false);
+  const now = Math.floor(Date.now() / 1000);
+  const expires = Number(body.expires);
+  if (!(expires > now && expires <= now + REQUEST_LIFETIME_SECONDS) || !body.nonce) {
+    throw new HttpError(400, "This request has expired. Please try again");
+  }
+  const ok = isHex(body.signature) && (await reader(env).verifyMessage({ address, message, signature: body.signature }).catch(() => false));
   if (!ok) throw new HttpError(401, "Signature does not match the address");
+  const used = `used:${keccak256(toBytes(message))}`;
+  if (await load(env, used, null)) throw new HttpError(409, "This request was already used");
+  await save(env, used, 1, { expirationTtl: REQUEST_LIFETIME_SECONDS * 2 });
 }
 
+// ---------- deals ----------
+const limits = (env) => ({
+  maxDealWei: env.MAX_DEAL_WEI, maxDeliveryDays: Number(env.MAX_DELIVERY_DAYS), releaseDays: Number(env.RELEASE_DAYS),
+});
 
 async function openDeal(env, body) {
   const { buyer, seller, amountWei, terms } = body;
-  if (!isAddress(seller) || !isAddress(buyer)) throw new HttpError(400, "Bad address");
+  if (!isAddress(buyer) || !isAddress(seller)) throw new HttpError(400, "Bad address");
   if (getAddress(buyer) === getAddress(seller)) throw new HttpError(400, "Buyer and seller must differ");
-  if (!terms || !terms.item || Number(terms.quantity) <= 0 || Number(terms.maxDays) <= 0) throw new HttpError(400, "Incomplete terms");
+  if (!termsComplete(terms)) throw new HttpError(400, "Incomplete terms");
+  if (Number(terms.maxDays) > limits(env).maxDeliveryDays) throw new HttpError(400, `Delivery can take at most ${limits(env).maxDeliveryDays} days`);
+  if (!/^\d+$/.test(String(amountWei))) throw new HttpError(400, "Bad amount");
   const amount = BigInt(amountWei);
-  if (amount <= 0n || amount > BigInt(env.MAX_DEAL_WEI)) throw new HttpError(400, "Amount outside the demo limit");
-  await requireSignature(buyer, dealMessage(body), body.signature);
-  await rateLimit(env, `deal:${buyer.toLowerCase()}`, 10, 3600);
+  if (amount > BigInt(env.MAX_DEAL_WEI)) throw new HttpError(400, "Amount is above this demo's limit");
 
-  const { publicClient, wallet } = clients(env, env.PLATFORM_KEY);
-  const termsHash = keccak256(toBytes(canonicalTerms(terms)));
-  const hash = await wallet.writeContract({
-    address: env.ESCROW_ADDRESS, abi: escrowAbi, functionName: "createEscrow",
-    args: [getAddress(buyer), getAddress(seller), amount, termsHash, BigInt(7 * DAY)],
+  await requireSigned(env, buyer, dealMessage(body), body);
+  await rateLimit(env, `deal:${buyer.toLowerCase()}`, Number(env.DEALS_PER_WALLET_PER_HOUR), 3600);
+  await rateLimit(env, "deals", Number(env.DEALS_PER_DAY), DAY);
+
+  const client = reader(env);
+  const wallet = signer(env, env.PLATFORM_KEY);
+  // The simulation returns the contract's own reason before any gas is spent.
+  const { request } = await client.simulateContract({
+    account: wallet.account, address: env.ESCROW_ADDRESS, abi: escrowAbi, functionName: "createEscrow",
+    args: [
+      getAddress(buyer), getAddress(seller), amount, keccak256(toBytes(canonicalTerms(terms))),
+      BigInt(Math.round(Number(terms.maxDays) * DAY)), BigInt(limits(env).releaseDays * DAY),
+    ],
   });
-  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  const hash = await wallet.writeContract(request);
+  const receipt = await client.waitForTransactionReceipt({ hash });
   const [event] = parseEventLogs({ abi: escrowAbi, logs: receipt.logs, eventName: "EscrowCreated" });
   const id = event.args.escrowId.toString();
 
-  await env.STORE.put(`deal:${id}`, JSON.stringify({ id, buyer: getAddress(buyer), seller: getAddress(seller), terms, delivery: null }));
-  for (const who of [buyer, seller]) {
-    const k = `user:${who.toLowerCase()}`;
-    const ids = JSON.parse((await env.STORE.get(k)) || "[]");
-    ids.push(id);
-    await env.STORE.put(k, JSON.stringify(ids));
+  await save(env, `deal:${id}`, { terms, delivery: null });
+  for (const who of [buyer, seller, event.args.arbiter]) {
+    const key = `user:${who.toLowerCase()}`;
+    await save(env, key, [...(await load(env, key, [])), id]);
   }
   return { id, tx: hash };
 }
 
-async function submitDelivery(env, body) {
-  const record = JSON.parse((await env.STORE.get(`deal:${body.id}`)) || "null");
-  if (!record) throw new HttpError(404, "Unknown deal");
-  const d = body.delivery || {};
-  if (!d.item || Number(d.quantity) < 0 || Number(d.days) < 0) throw new HttpError(400, "Incomplete delivery");
-  await requireSignature(record.seller, deliveryMessage(body), body.signature);
-  record.delivery = { item: String(d.item), quantity: Number(d.quantity), days: Number(d.days) };
-  await env.STORE.put(`deal:${body.id}`, JSON.stringify(record));
+const dealId = (raw) => {
+  if (!/^\d+$/.test(String(raw))) throw new HttpError(400, "Bad deal number");
+  return BigInt(raw);
+};
+
+// Stores the readable terms or delivery note. No signature is needed: only the text whose hash is
+// already on-chain is accepted.
+async function saveDetails(env, body) {
+  const id = dealId(body.id);
+  const deal = await readDeal(env, id).catch(() => null);
+  if (!deal) throw new HttpError(404, "Unknown deal");
+  const record = await load(env, `deal:${id}`, { terms: null, delivery: null });
+  if (body.terms) {
+    if (!termsComplete(body.terms) || keccak256(toBytes(canonicalTerms(body.terms))) !== deal.termsHash) {
+      throw new HttpError(400, "These terms do not match the deal");
+    }
+    record.terms = body.terms;
+  }
+  if (body.delivery) {
+    if (!deliveryComplete(body.delivery) || keccak256(toBytes(canonicalDelivery(body.delivery))) !== deal.deliveryHash) {
+      throw new HttpError(400, "This delivery note does not match the deal");
+    }
+    record.delivery = body.delivery;
+  }
+  await save(env, `deal:${id}`, record);
   return { ok: true };
 }
 
-async function getDeal(env, id) {
-  const record = JSON.parse((await env.STORE.get(`deal:${id}`)) || "null");
+async function getDeal(env, raw) {
+  const id = dealId(raw);
+  const record = await load(env, `deal:${id}`, null);
   if (!record) throw new HttpError(404, "Unknown deal");
-  const { publicClient } = clients(env);
-  const deal = await publicClient.readContract({ address: env.ESCROW_ADDRESS, abi: escrowAbi, functionName: "getDeal", args: [BigInt(id)] });
-  return { ...record, amount: deal.amount, state: STATE[deal.state], releaseDeadline: deal.releaseDeadline, decision: evaluateDelivery(record.terms, record.delivery) };
+  const deal = await readDeal(env, id);
+  return { id: id.toString(), ...record, ...deal, state: STATES[deal.state] };
 }
 
-async function resolve(env, body) {
-  const info = await getDeal(env, body.id);
-  if (info.state !== "Disputed") throw new HttpError(409, `Deal is ${info.state}, not Disputed`);
-  const winner = info.decision.action === "release" ? info.seller : info.buyer;
-  const { publicClient, wallet } = clients(env, env.PLATFORM_KEY);
-  const hash = await wallet.writeContract({ address: env.ESCROW_ADDRESS, abi: escrowAbi, functionName: "resolveDispute", args: [BigInt(body.id), winner] });
-  await publicClient.waitForTransactionReceipt({ hash });
-  return { winner, reasons: info.decision.reasons, tx: hash };
-}
-
+// ---------- names ----------
 async function claimName(env, body) {
   const { address, username } = body;
-  await requireSignature(address, claimMessage(body), body.signature);
-  await rateLimit(env, `claim:${address.toLowerCase()}`, 3, 3600);
-  const { publicClient, wallet } = clients(env, env.ENS_KEY);
+  await requireSigned(env, address, claimMessage(body), body);
+  await rateLimit(env, `claim:${address.toLowerCase()}`, Number(env.CLAIMS_PER_WALLET_PER_HOUR), 3600);
+  await rateLimit(env, "claims", Number(env.CLAIMS_PER_DAY), DAY);
 
   // The name must match the username the wallet holds on the Profile contract.
-  const profile = await publicClient.readContract({ address: env.PROFILE_ADDRESS, abi: profileAbi, functionName: "getProfile", args: [getAddress(address)] }).catch(() => null);
-  if (!profile || profile.username !== username) throw new HttpError(403, "Create your Imshubs profile with this username first");
-  if (!/^[a-z0-9-]{3,32}$/.test(username)) throw new HttpError(400, "Usernames for ENS names use a-z, 0-9 and hyphens");
+  const client = reader(env);
+  const profile = await client.readContract({ address: env.PROFILE_ADDRESS, abi: profileAbi, functionName: "getProfile", args: [getAddress(address)] }).catch(() => null);
+  if (!profile || profile.username !== username || !isUsername(username)) throw new HttpError(403, "Create your Imshubs profile with this username first");
 
-  const parent = env.ENS_NAME || "imshubs.eth";
-  const full = `${username}.${parent}`;
-  const resolver = await publicClient.getEnsResolver({ name: normalize(parent) });
-  const dnsName = toHex(packetToBytes(normalize(full)));
-  const records = {
-    "agent-context": `${username}, an Imshubs member. Deals settle through the Imshubs Escrow contract and earn portable reputation.`,
-    "imshubs.role": "member",
-    "imshubs.username": username,
-    "imshubs.address": getAddress(address),
-    "imshubs.profile-contract": env.PROFILE_ADDRESS,
-    "imshubs.reputation-contract": env.REPUTATION_ADDRESS,
-    "imshubs.escrow-contract": env.ESCROW_ADDRESS,
-    "imshubs.chain-id": env.CHAIN_ID,
-  };
-  const calls = Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName, k, v] }));
-  let hash;
-  try {
-    hash = await wallet.writeContract({ address: resolver, abi: resolverAbi, functionName: "multicall", args: [calls] });
-    await publicClient.waitForTransactionReceipt({ hash });
-  } catch {
-    for (const [k, v] of Object.entries(records)) {
-      hash = await wallet.writeContract({ address: resolver, abi: resolverAbi, functionName: "setText", args: [dnsName, k, v] });
-      await publicClient.waitForTransactionReceipt({ hash });
-    }
-  }
-  const index = JSON.parse((await env.STORE.get("names:index")) || "{}");
-  index[username] = getAddress(address);
-  await env.STORE.put("names:index", JSON.stringify(index));
+  const full = `${username}.${env.ENS_NAME}`;
+  const resolver = await client.getEnsResolver({ name: normalize(env.ENS_NAME) });
+  const name = toHex(packetToBytes(normalize(full)));
+  const records = memberRecords({
+    username, role: "member", address: getAddress(address), chainId: env.CHAIN_ID,
+    profile: env.PROFILE_ADDRESS, reputation: env.REPUTATION_ADDRESS, escrow: env.ESCROW_ADDRESS,
+  });
+  const calls = [
+    encodeFunctionData({ abi: resolverAbi, functionName: "setAddress", args: [name, ETH_COIN_TYPE, getAddress(address)] }),
+    ...Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [name, k, v] })),
+  ];
+  const wallet = signer(env, env.ENS_KEY);
+  const { request } = await client.simulateContract({ account: wallet.account, address: resolver, abi: resolverAbi, functionName: "multicall", args: [calls] });
+  const hash = await wallet.writeContract(request);
+  await client.waitForTransactionReceipt({ hash });
+
+  await save(env, "names:index", { ...(await load(env, "names:index", {})), [username]: getAddress(address) });
   return { name: full, tx: hash };
 }
+
+const listNames = async (env) => ({
+  names: Object.entries(await load(env, "names:index", {})).map(([u, address]) => ({ name: `${u}.${env.ENS_NAME}`, address })),
+});
+
+// ---------- status ----------
+// Shows whether the server can still pay for the steps it covers.
+async function status(env) {
+  const client = reader(env);
+  const low = BigInt(env.LOW_BALANCE_WEI);
+  const check = async (key) => {
+    if (!key) return { configured: false };
+    const { address } = accountFor(key);
+    const balance = await client.getBalance({ address });
+    return { address, balance, low: balance < low };
+  };
+  const [platform, ens] = await Promise.all([check(env.PLATFORM_KEY), check(env.ENS_KEY)]);
+  return { platform, ens };
+}
+
+const GET = {
+  health: async () => ({ ok: true }),
+  status,
+  limits: async (env) => limits(env),
+  names: listNames,
+  deal: getDeal,
+  deals: async (env, who) => ({ ids: await load(env, `user:${String(who).toLowerCase()}`, []) }),
+};
+const POST = { deal: openDeal, details: saveDetails, claim: claimName };
 
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { headers: cors(env) });
-    const url = new URL(request.url);
+    const [, route, argument] = new URL(request.url).pathname.split("/");
+    const table = { GET, POST }[request.method] || {};
     try {
-      if (request.method === "GET" && url.pathname === "/health") return json(env, { ok: true });
-      if (request.method === "GET" && url.pathname === "/names") {
-        const index = JSON.parse((await env.STORE.get("names:index")) || "{}");
-        const parent = env.ENS_NAME || "imshubs.eth";
-        return json(env, { names: Object.entries(index).map(([u, address]) => ({ name: `${u}.${parent}`, address })) });
-      }
-      if (request.method === "GET" && url.pathname.startsWith("/deal/")) return json(env, await getDeal(env, url.pathname.split("/")[2]));
-      if (request.method === "GET" && url.pathname.startsWith("/deals/")) {
-        const ids = JSON.parse((await env.STORE.get(`user:${url.pathname.split("/")[2].toLowerCase()}`)) || "[]");
-        return json(env, { ids });
-      }
-      if (request.method === "POST") {
-        const body = await request.json();
-        if (url.pathname === "/deal") return json(env, await openDeal(env, body));
-        if (url.pathname === "/delivery") return json(env, await submitDelivery(env, body));
-        if (url.pathname === "/resolve") return json(env, await resolve(env, body));
-        if (url.pathname === "/claim") return json(env, await claimName(env, body));
-      }
-      throw new HttpError(404, "Not found");
+      if (!Object.hasOwn(table, route)) throw new HttpError(404, "Not found");
+      const input = request.method === "POST" ? await request.json().catch(() => { throw new HttpError(400, "Bad request"); }) : argument;
+      return json(env, await table[route](env, input));
     } catch (e) {
-      const status = e.status || 500;
-      return json(env, { error: status === 500 ? (e.shortMessage || e.message) : e.message }, status);
+      const reason = contractReason(e);
+      if (reason) return json(env, { error: reason }, 400);
+      if (e.status) return json(env, { error: e.message }, e.status);
+      // Details can include the private RPC address, so they stay in the server's log.
+      console.error(route, e.shortMessage || e.message);
+      return json(env, { error: "The server could not finish this. Please try again" }, 500);
     }
   },
 };

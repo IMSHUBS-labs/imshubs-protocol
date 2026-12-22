@@ -1,15 +1,17 @@
-import { ethers, network } from "hardhat";
-import * as fs from "fs";
-import * as path from "path";
+import { ethers } from "hardhat";
+import { useProtocol } from "./lib/protocol";
 
-// Approves the marketplace server's wallet as a platform. Run once, as the contract owner:
-//   PLATFORM_ADDRESS=0x... npm run approve-platform:sepolia
+// Approves a platform and names the person who rules on its disputes. Run as the registry owner:
+//   PLATFORM_ADDRESS=0x... ARBITER_ADDRESS=0x... npm run approve-platform:sepolia
+// PLATFORM_NAME is optional. The arbiter has to be a different wallet from the platform. Run it
+// again to change the arbiter: deals already open keep the one they started with.
 async function main() {
-  const address = process.env.PLATFORM_ADDRESS;
-  if (!address || !ethers.isAddress(address)) throw new Error("Set PLATFORM_ADDRESS to the server wallet address");
-  const d = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "deployments", `${network.name}.json`), "utf8"));
-  const reputation = await ethers.getContractAt("Reputation", d.reputation);
-  await (await reputation.approvePlatform(address, "Imshubs Marketplace")).wait();
-  console.log(`Approved ${address} as a platform on ${network.name}`);
+  const { PLATFORM_ADDRESS: platform, ARBITER_ADDRESS: arbiter, PLATFORM_NAME: name = "Imshubs Demo" } = process.env;
+  if (!platform || !ethers.isAddress(platform)) throw new Error("Set PLATFORM_ADDRESS to the platform's wallet address");
+  if (!arbiter || !ethers.isAddress(arbiter)) throw new Error("Set ARBITER_ADDRESS to the wallet of the person who will rule on disputes");
+  const [owner] = await ethers.getSigners();
+  const { reputation } = await useProtocol(owner.address);
+  await (await reputation.approvePlatform(platform, name, arbiter)).wait();
+  console.log(`Approved "${name}"\n  platform ${platform}\n  arbiter  ${arbiter}`);
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

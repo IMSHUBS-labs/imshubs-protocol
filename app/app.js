@@ -1,9 +1,12 @@
 import {
   createPublicClient, createWalletClient, custom, http, parseAbi, parseEther, formatEther, isAddress, getAddress,
-  sepolia, normalize,
+  keccak256, toBytes, toHex, sepolia, normalize,
 } from "./vendor/viem.js";
-import { evaluateDelivery } from "./policy.js";
-import { dealMessage, deliveryMessage, claimMessage } from "./messages.js";
+import { ESCROW_ABI, OUTCOMES, PROFILE_ABI, REPUTATION_ABI, STATES } from "./abi.js";
+import { canonicalDelivery, canonicalTerms, evaluateDelivery } from "./policy.js";
+import { REQUEST_LIFETIME_SECONDS, claimMessage, dealMessage } from "./messages.js";
+import { contractReason } from "./errors.js";
+import { ENS_KEYS, USERNAME_HELP, isUsername } from "./rules.js";
 
 const cfg = await (await fetch("config.json", { cache: "no-store" })).json();
 const $ = (id) => document.getElementById(id);
@@ -12,29 +15,10 @@ const short = (a) => `${a.slice(0, 6)}...${a.slice(-4)}`;
 const scan = (kind, v) => `https://sepolia.etherscan.io/${kind}/${v}`;
 const txLink = (h) => `<a href="${scan("tx", esc(h))}" target="_blank" rel="noopener">View transaction</a>`;
 const eth = (wei) => `${Number(formatEther(BigInt(wei))).toLocaleString(undefined, { maximumFractionDigits: 6 })} ETH`;
+const plural = (n, one, many = `${one}s`) => `${n} ${Number(n) === 1 ? one : many}`;
 
-const profileAbi = parseAbi([
-  "function createProfile(string username, string profileURI)",
-  "function getProfile(address user) view returns ((string username, string profileURI, uint64 createdAt))",
-  "function hasProfile(address user) view returns (bool)",
-]);
-const repAbi = parseAbi([
-  "function getReputation(address user) view returns (uint256)",
-  "function getOutcomeCount(address user) view returns (uint256)",
-  "function platformName(address platform) view returns (string)",
-]);
-const [repEvent] = parseAbi(["event ReputationUpdated(address indexed user, address indexed platform, int256 delta, bytes32 contextHash, uint256 newScore)"]);
-const escrowAbi = parseAbi([
-  "function nextEscrowId() view returns (uint256)",
-  "function fundEscrow(uint256 escrowId) payable",
-  "function release(uint256 escrowId)",
-  "function raiseDispute(uint256 escrowId, string reason)",
-  "function claimAfterDeadline(uint256 escrowId)",
-  "function claimExpiredDispute(uint256 escrowId)",
-  "function getDeal(uint256 escrowId) view returns ((address platform, address buyer, address seller, uint256 amount, bytes32 termsHash, uint64 releaseWindow, uint64 releaseDeadline, uint64 disputeDeadline, uint8 state))",
-  "function withdraw()",
-  "function pendingWithdrawals(address) view returns (uint256)",
-]);
+const profileAbi = parseAbi(PROFILE_ABI), repAbi = parseAbi(REPUTATION_ABI), escrowAbi = parseAbi(ESCROW_ABI);
+const eventOf = (abi, name) => abi.find((x) => x.type === "event" && x.name === name);
 
 // Reads try each RPC in turn. Only network, timeout and rate-limit failures move to the next one;
 // an answer from the chain (including a revert) is returned as it is.
@@ -59,12 +43,17 @@ const ensChain = cfg.ensUniversalResolver
   ? { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver: { ...sepolia.contracts?.ensUniversalResolver, address: cfg.ensUniversalResolver } } }
   : sepolia;
 const pub = createPublicClient({ chain: ensChain, transport: failover });
+const readEscrow = (functionName, args = []) => pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName, args });
+const readProfile = (functionName, args) => pub.readContract({ address: cfg.profile, abi: profileAbi, functionName, args });
+const readReputation = (functionName, args = []) => pub.readContract({ address: cfg.reputation, abi: repAbi, functionName, args });
 let provider = null, wallet = null, account = null, myName = null;
 
 // ---------- messages ----------
 function explain(e) {
   const raw = String(e?.shortMessage || e?.message || e);
   const code = e?.code ?? e?.cause?.code;
+  const reason = contractReason(e);
+  if (reason) return esc(reason);
   if (code === 4001 || /user rejected|denied/i.test(raw)) return "You cancelled the request in your wallet. Nothing was sent.";
   if (code === -32002 && /already pending/i.test(raw)) return "Your wallet already has a request waiting. Open it, approve or reject it, then try again.";
   if (/Requested resource not available|Invalid parameters were provided/i.test(raw)) {
@@ -223,78 +212,113 @@ if (cfg.walletConnectProjectId) {
 }
 
 // ---------- identity and reputation ----------
+const ensText = (name, key) => pub.getEnsText({ name, key }).catch((e) => { console.warn("ENS text lookup failed", name, e?.shortMessage || e?.message); return null; });
+
+// Finds the wallet behind a name. ENS comes first. If ENS cannot answer for one of our own names,
+// the Profile contract can, because it holds the same username.
 async function resolveIdentity(input) {
   const value = input.trim();
-  if (isAddress(value)) return { address: getAddress(value), name: null };
+  if (isAddress(value)) return { address: getAddress(value), name: null, viaEns: false };
   const name = normalize(value.includes(".") ? value : `${value}.${cfg.ensParent}`);
-  const [text, addr] = await Promise.all([
-    pub.getEnsText({ name, key: "imshubs.address" }).catch((e) => { console.warn("ENS text lookup failed", name, e?.shortMessage || e?.message); return null; }),
+  const [record, addr] = await Promise.all([
+    ensText(name, ENS_KEYS.address),
     pub.getEnsAddress({ name }).catch((e) => { console.warn("ENS address lookup failed", name, e?.shortMessage || e?.message); return null; }),
   ]);
-  const address = text || addr;
-  if (!address) throw new Error(`${name} does not resolve to an address`);
-  return { address: getAddress(address), name };
+  const found = record || addr;
+  if (found) return { address: getAddress(found), name, viaEns: true };
+  const suffix = `.${cfg.ensParent}`;
+  const username = name.endsWith(suffix) ? name.slice(0, -suffix.length) : "";
+  const owner = isUsername(username) ? await readProfile("ownerOfUsername", [username]) : null;
+  if (owner && BigInt(owner) !== 0n) return { address: getAddress(owner), name, viaEns: false };
+  throw new Error(`${name} does not belong to an Imshubs member`);
 }
-const readScore = (address) => Promise.all([
-  pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "getReputation", args: [address] }),
-  pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "getOutcomeCount", args: [address] }),
-]);
+const usernameOf = async (address) => ((await readProfile("hasProfile", [address])) ? (await readProfile("getProfile", [address])).username : "");
+const readStanding = async (address) => {
+  const [score, record] = await Promise.all([readReputation("getReputation", [address]), readReputation("getRecord", [address])]);
+  const losses = record.disputesLost + record.defaulted;
+  return { score, record, losses, outcomes: record.completed + record.disputesWon + losses };
+};
+const standingLine = ({ record, losses }) => `${record.completed} completed, ${losses} lost or not delivered, ${plural(record.counterparties, "partner")}`;
 
-// Outcome history from ReputationUpdated events. Looks back in windows so public RPC limits are respected.
+// What each outcome is worth comes from the contract.
+const points = Promise.all(["COMPLETED_POINTS", "DISPUTE_WON_POINTS", "LOSS_POINTS"].map((f) => readReputation(f)))
+  .then(([completed, won, loss]) => ({ completed, won, loss })).catch(() => null);
+
+let STATEMENT_LIMIT = "";
+readEscrow("MAX_STATEMENT_LENGTH").then((n) => (STATEMENT_LIMIT = Number(n))).catch(() => {});
+
+// Finds past events. Public endpoints limit how far one request can look, so it falls back to windows.
+const LOG_WINDOW = 10000n, LOOKBACK = 150000n;
+async function findLogs({ address, event, args, max = Infinity }) {
+  const latest = await pub.getBlockNumber({ cacheTime: 0 });
+  const floor = cfg.deployBlock ? BigInt(cfg.deployBlock) : latest > LOOKBACK ? latest - LOOKBACK : 0n;
+  try { return (await pub.getLogs({ address, event, args, fromBlock: floor, toBlock: "latest" })).slice(-max); }
+  catch {
+    let logs = [];
+    for (let to = latest; to >= floor && logs.length < max; to -= LOG_WINDOW) {
+      const from = to - LOG_WINDOW + 1n > floor ? to - LOG_WINDOW + 1n : floor;
+      logs = (await pub.getLogs({ address, event, args, fromBlock: from, toBlock: to })).concat(logs);
+      if (from === 0n) break;
+    }
+    return logs.slice(-max);
+  }
+}
+
 const platformNames = {};
 async function history(address, max = 8) {
-  const latest = await pub.getBlockNumber({ cacheTime: 0 });
-  const floor = cfg.historyFromBlock ? BigInt(cfg.historyFromBlock) : (latest > 150000n ? latest - 150000n : 0n);
-  let logs = [];
-  try {
-    logs = await pub.getLogs({ address: cfg.reputation, event: repEvent, args: { user: address }, fromBlock: floor, toBlock: "latest" });
-  } catch {
-    for (let to = latest; to > floor && logs.length < max; to -= 10000n) {
-      const from = to - 9999n > floor ? to - 9999n : floor;
-      const part = await pub.getLogs({ address: cfg.reputation, event: repEvent, args: { user: address }, fromBlock: from, toBlock: to }).catch(() => []);
-      logs = part.concat(logs);
-    }
-  }
-  logs = logs.slice(-max).reverse();
+  const logs = (await findLogs({ address: cfg.reputation, event: eventOf(repAbi, "ReputationUpdated"), args: { user: address }, max })).reverse();
   return Promise.all(logs.map(async (l) => {
     const p = l.args.platform;
-    platformNames[p] ??= pub.readContract({ address: cfg.reputation, abi: repAbi, functionName: "platformName", args: [p] }).catch(() => short(p));
+    platformNames[p] ??= readReputation("platformName", [p]).then((n) => n || short(p)).catch(() => short(p));
     const [block, platform] = await Promise.all([pub.getBlock({ blockNumber: l.blockNumber }).catch(() => null), platformNames[p]]);
-    return { delta: Number(l.args.delta), score: l.args.newScore, platform, time: block ? new Date(Number(block.timestamp) * 1000) : null, tx: l.transactionHash };
+    return { outcome: OUTCOMES[l.args.outcome], score: l.args.newScore, platform, time: block ? new Date(Number(block.timestamp) * 1000) : null, tx: l.transactionHash };
   }));
 }
-const label = (d) => (d === 10 ? "Deal completed" : d === 5 ? "Won a dispute" : d === -20 ? "Lost a dispute" : d > 0 ? "Positive outcome" : "Negative outcome");
+const OUTCOME_TEXT = {
+  Completed: ["Deal completed", true], DisputeWon: ["Won a dispute", true],
+  DisputeLost: ["Lost a dispute", false], Defaulted: ["Did not deliver in time", false],
+};
 function timeline(items) {
-  if (!items.length) return `<p class="hint">No outcomes yet. A score grows as deals settle.</p>`;
-  return `<ul class="timeline">${items.map((h) => `<li><span class="delta ${h.delta >= 0 ? "up" : "down"}">${h.delta > 0 ? "+" : ""}${h.delta}</span>
-    <div>${esc(label(h.delta))}<small>${esc(h.platform)}${h.time ? ` · ${esc(h.time.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }))}` : ""}</small></div>
-    <a href="${scan("tx", esc(h.tx))}" target="_blank" rel="noopener" title="View on Etherscan">score ${esc(h.score)}</a></li>`).join("")}</ul>`;
+  if (!items.length) return `<p class="hint">No outcomes yet. A record grows as deals settle.</p>`;
+  return `<ul class="timeline">${items.map((h) => {
+    const [text, good] = OUTCOME_TEXT[h.outcome];
+    return `<li><span class="delta ${good ? "up" : "down"}">${good ? "+" : "−"}</span>
+    <div>${esc(text)}<small>${esc(h.platform)}${h.time ? ` · ${esc(h.time.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }))}` : ""}</small></div>
+    <a href="${scan("tx", esc(h.tx))}" target="_blank" rel="noopener" title="View on Etherscan">score ${esc(h.score)}</a></li>`;
+  }).join("")}</ul>`;
 }
 const skeleton = () => `<div class="card profile"><div class="profile-top"><div class="avatar lg skel"></div><div class="grow"><div class="skel skel-line w40"></div><div class="skel skel-line w60"></div></div><div class="skel skel-big"></div></div><div class="profile-body"><div><div class="skel skel-line"></div><div class="skel skel-line w60"></div><div class="skel skel-line"></div></div><div><div class="skel skel-line"></div><div class="skel skel-line w40"></div></div></div></div>`;
 
+const isDemo = (name) => cfg.demoMembers.includes(name);
+const demoChip = (name) => (isDemo(name) ? '<span class="chip">demo account</span>' : "");
+
+function recordTable({ record }) {
+  const rows = [
+    ["Completed deals", record.completed], ["Disputes won", record.disputesWon], ["Disputes lost", record.disputesLost],
+    ["Not delivered", record.defaulted], ["Different partners", record.counterparties], ["Value completed", eth(record.value)],
+  ];
+  return `<dl class="record">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`;
+}
+
 async function trustCard(input) {
-  const { address, name } = await resolveIdentity(input);
-  const t = (key) => (name ? pub.getEnsText({ name, key }).catch(() => null) : null);
-  const [[score, count], context, role, repContract, hasProfile, hist] = await Promise.all([
-    readScore(address), t("agent-context"), t("imshubs.role"), t("imshubs.reputation-contract"),
-    pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "hasProfile", args: [address] }),
-    history(address).catch(() => null),
+  const { address, name, viaEns } = await resolveIdentity(input);
+  const t = (key) => (viaEns ? ensText(name, key) : null);
+  const [standing, context, role, repContract, username, hist] = await Promise.all([
+    readStanding(address), t(ENS_KEYS.about), t(ENS_KEYS.role), t(ENS_KEYS.reputation), usernameOf(address), history(address).catch(() => null),
   ]);
-  let username = null;
-  if (hasProfile) username = (await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "getProfile", args: [address] })).username;
-  const linked = name && username && name.split(".")[0] === username;
+  const linked = viaEns && username && name.split(".")[0] === username;
   const title = name || username || short(address);
   return `<div class="card profile">
     <div class="profile-top">${avatarHtml(address, title, true)}
       <div class="grow"><h3>${esc(title)}</h3><span class="mono">${esc(address)}</span>
-        <div class="chips">${role ? `<span class="chip">${esc(role)}</span>` : ""}${linked ? '<span class="chip good">profile matches ENS name</span>' : ""}${hasProfile ? '<span class="chip">on-chain profile</span>' : '<span class="chip">no profile</span>'}</div></div>
-      <div class="bigscore"><div class="score">${esc(score)}</div><small>portable reputation</small><small>${esc(count)} recorded ${Number(count) === 1 ? "outcome" : "outcomes"}</small></div></div>
+        <div class="chips">${role ? `<span class="chip">${esc(role)}</span>` : ""}${demoChip(name)}${linked ? '<span class="chip good">profile matches ENS name</span>' : ""}${username ? '<span class="chip">on-chain profile</span>' : '<span class="chip">no profile</span>'}</div></div>
+      <div class="bigscore"><div class="score">${esc(standing.score)}</div><small>portable score</small><small>${esc(plural(standing.outcomes, "recorded outcome"))}</small></div></div>
     <div class="profile-body">
-      <div><h4>Reputation history</h4>${hist ? timeline(hist) : '<p class="hint">History could not be loaded from the network right now.</p>'}</div>
+      <div><h4>Track record</h4>${recordTable(standing)}<h4>Recent outcomes</h4>${hist ? timeline(hist) : '<p class="hint">History could not be loaded from the network right now.</p>'}</div>
       <div><h4>Identity records</h4><dl>
-        <dt>ENS name</dt><dd>${esc(name || "none")}</dd>
+        <dt>Name</dt><dd>${esc(name || "none")}${name && !viaEns ? " <small>(from the Profile contract)</small>" : ""}</dd>
         <dt>Profile</dt><dd>${esc(username || "none")}</dd>
-        ${context ? `<dt>Agent context</dt><dd>${esc(context)}</dd>` : ""}
+        ${context ? `<dt>About</dt><dd>${esc(context)}</dd>` : ""}
         ${repContract ? `<dt>Reputation contract</dt><dd class="mono"><a href="${scan("address", esc(repContract))}" target="_blank" rel="noopener">${esc(short(repContract))}</a></dd>` : ""}
         <dt>Explorer</dt><dd><a href="${scan("address", esc(address))}" target="_blank" rel="noopener">View wallet on Etherscan</a></dd></dl></div>
     </div></div>`;
@@ -307,32 +331,31 @@ async function showProfile(input) {
 }
 
 // ---------- discover ----------
-const stats = { members: 0, outcomes: 0n };
+const stats = { members: 0, outcomes: 0 };
 function memberCard(name, into) {
   const el = document.createElement("div");
   el.className = "card member";
   el.innerHTML = `<div class="who"><div class="avatar skel">.</div><div><strong>${esc(name)}</strong><div class="skel skel-line w60"></div></div></div><div class="skel skel-big"></div>`;
   into.append(el);
   resolveIdentity(name).then(async ({ address }) => {
-    const [score, count] = await readScore(address);
+    const standing = await readStanding(address);
     if (into === $("directory")) {
-      stats.outcomes += count; $("st-outcomes").textContent = stats.outcomes.toString();
-      if ($("hero-card").hidden) heroCard(name, address, score, count);
+      stats.outcomes += standing.outcomes; $("st-outcomes").textContent = stats.outcomes.toString();
+      if ($("hero-card").hidden) heroCard(name, address, standing);
     }
-    el.innerHTML = `<div class="who">${avatarHtml(address, name)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small></div></div>
-      <div class="metric"><b class="score">${esc(score)}</b><span>${esc(count)} ${Number(count) === 1 ? "outcome" : "outcomes"}</span></div>
+    el.innerHTML = `<div class="who">${avatarHtml(address, name)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small>${demoChip(name)}</div></div>
+      <div class="metric"><b class="score">${esc(standing.score)}</b><span>${esc(standingLine(standing))}</span></div>
       <div class="actions" style="margin-top:0"><button class="alt">View profile</button></div>`;
     el.onclick = () => { $("q").value = name; busy(null, () => showProfile(name)); };
   }).catch(() => { el.innerHTML = `<div class="who"><div class="avatar">${esc(name[0])}</div><div><strong>${esc(name)}</strong><small class="bad">could not resolve</small></div></div>`; });
 }
 
-// The hero shows one real member exactly as any platform would read them: live from the chain.
-async function heroCard(name, address, score, count) {
-  const role = await pub.getEnsText({ name, key: "imshubs.role" }).catch(() => null);
+// The hero shows one member exactly as any platform would read them: live from the chain.
+function heroCard(name, address, standing) {
   $("hero-card").innerHTML = `<div class="cap"><span>How any platform sees a member</span><i>live</i></div>
-    <div class="who">${avatarHtml(address, name, true)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small></div></div>
-    <div class="metric" style="margin-top:.8rem"><b class="score">${esc(score)}</b><span>portable reputation</span></div>
-    <dl><dt>Outcomes</dt><dd>${esc(count)} recorded on-chain</dd>${role ? `<dt>Role</dt><dd>${esc(role)}</dd>` : ""}<dt>Read from</dt><dd>ENS + Reputation contract, Sepolia</dd></dl>`;
+    <div class="who">${avatarHtml(address, name, true)}<div><strong>${esc(name)}</strong><small>${esc(short(address))}</small>${demoChip(name)}</div></div>
+    <div class="metric" style="margin-top:.8rem"><b class="score">${esc(standing.score)}</b><span>portable score</span></div>
+    ${recordTable(standing)}`;
   $("hero-card").hidden = false;
   $("hero-card").onclick = () => { $("q").value = name; busy(null, () => showProfile(name)); };
   $("hero-card").style.cursor = "pointer";
@@ -354,29 +377,22 @@ function avatarHtml(address, fallback = "?", lg = false) {
   return `<div class="avatar idn${lg ? " lg" : ""}" style="background:linear-gradient(135deg,hsl(${h1} 70% 55%),hsl(${h2} 70% 45%))" aria-hidden="true"><svg viewBox="-1 -1 7 7" fill="rgba(255,255,255,.85)" shape-rendering="crispEdges">${cells}</svg></div>`;
 }
 
-// Address to verified member name, for deal cards. A name is shown only if its ENS record points back to the address.
+// Wallet to member name, for deal cards. "verified" means the ENS record points back to the wallet.
 const nameCache = new Map();
-async function nameFor(address) {
+function nameFor(address) {
   const key = String(address).toLowerCase();
-  if (nameCache.has(key)) return nameCache.get(key);
-  const job = (async () => {
-    const listed = cfg.workerUrl ? await api("/names").then((r) => r.names).catch(() => []) : [];
-    let name = listed.find((x) => String(x.address).toLowerCase() === key)?.name;
-    if (!name) {
-      for (const seed of cfg.seeds) {
-        try { if ((await resolveIdentity(seed)).address.toLowerCase() === key) { name = seed; break; } } catch {}
-      }
-    }
-    if (!name) return null;
-    try { return (await resolveIdentity(name)).address.toLowerCase() === key ? name : null; } catch { return null; }
-  })();
-  nameCache.set(key, job);
-  return job;
+  if (!nameCache.has(key)) nameCache.set(key, (async () => {
+    const username = await usernameOf(address);
+    if (!username) return null;
+    const name = `${username}.${cfg.ensParent}`;
+    return { name, verified: String(await ensText(name, ENS_KEYS.address)).toLowerCase() === key };
+  })().catch(() => null));
+  return nameCache.get(key);
 }
 
 async function allNames() {
   const claimed = cfg.workerUrl ? await api("/names").then((r) => r.names.map((n) => n.name)).catch(() => []) : [];
-  return [...new Set([...cfg.seeds, ...claimed])];
+  return [...new Set([...cfg.demoMembers, ...claimed])];
 }
 
 async function searchMembers(text) {
@@ -416,7 +432,7 @@ async function renderLiveBar() {
   bar.innerHTML = base;
   try {
     const [next, bal] = await Promise.all([
-      pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "nextEscrowId" }),
+      readEscrow("nextEscrowId"),
       pub.getBalance({ address: cfg.escrow }),
     ]);
     const opened = Number(next) - 1;
@@ -429,7 +445,7 @@ async function renderDirectory() {
   const box = $("directory");
   box.innerHTML = "";
   const names = await allNames();
-  stats.members = names.length; stats.outcomes = 0n;
+  stats.members = names.length; stats.outcomes = 0;
   $("st-members").textContent = String(names.length);
   $("st-outcomes").textContent = names.length ? "0" : "-";
   if (!names.length) { box.innerHTML = `<p class="hint">No members yet. Be the first: create a profile.</p>`; return; }
@@ -449,19 +465,18 @@ async function renderAccount() {
     $("acct-connect").onclick = (e) => busy(e.target, () => connect(false));
     return;
   }
-  const has = await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "hasProfile", args: [account] });
-  $("signup").hidden = has;
-  if (!has) { steps(1); $("claim").hidden = true; $("acct-state").innerHTML = `<p class="hint">Wallet ${esc(short(account))} has no profile yet.</p>`; return; }
-  const p = await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "getProfile", args: [account] });
-  const name = `${p.username}.${cfg.ensParent}`;
-  const claimed = await pub.getEnsText({ name, key: "imshubs.address" }).catch(() => null);
-  myName = claimed ? name : null; renderWallet();
+  const username = await usernameOf(account);
+  $("signup").hidden = Boolean(username);
+  if (!username) { steps(1); $("claim").hidden = true; $("acct-state").innerHTML = `<p class="hint">Wallet ${esc(short(account))} has no profile yet.</p>`; return; }
+  const name = `${username}.${cfg.ensParent}`;
+  const claimed = String(await ensText(name, ENS_KEYS.address)).toLowerCase() === account.toLowerCase();
+  myName = name; renderWallet();
   steps(claimed ? 3 : 2);
-  $("claim").hidden = !!claimed;
-  const [score, count] = await readScore(account);
-  $("acct-state").innerHTML = `<div class="card"><div class="who">${avatarHtml(account, p.username, true)}<div><strong>${esc(p.username)}</strong><small>${claimed ? `ENS name <b>${esc(name)}</b> is live` : "ENS name not claimed yet"}</small></div>
-    <div class="bigscore" style="margin-left:auto"><div class="score">${esc(score)}</div><small>${esc(count)} outcomes</small></div></div></div>`;
-  history(account).then((h) => ($("my-history").innerHTML = `<div class="panel"><h3>Your reputation history</h3>${timeline(h)}</div>`)).catch(() => {});
+  $("claim").hidden = claimed;
+  const standing = await readStanding(account);
+  $("acct-state").innerHTML = `<div class="card"><div class="who">${avatarHtml(account, username, true)}<div><strong>${esc(username)}</strong><small>${claimed ? `ENS name <b>${esc(name)}</b> is live` : "ENS name not claimed yet"}</small></div>
+    <div class="bigscore" style="margin-left:auto"><div class="score">${esc(standing.score)}</div><small>portable score</small></div></div>${recordTable(standing)}</div>`;
+  history(account).then((h) => ($("my-history").innerHTML = `<div class="panel"><h3>Your recent outcomes</h3>${timeline(h)}</div>`)).catch(() => {});
 }
 
 $("cta-start").onclick = () => { showTab("account"); if (!account) busy(null, () => connect(false)); };
@@ -469,7 +484,7 @@ $("cta-start").onclick = () => { showTab("account"); if (!account) busy(null, ()
 $("signup").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
   needWallet();
   const username = $("username").value.trim().toLowerCase();
-  if (!/^[a-z0-9-]{3,32}$/.test(username)) throw new Error("Use 3 to 32 lowercase letters, digits or hyphens");
+  if (!isUsername(username)) throw new Error(`Use ${USERNAME_HELP}`);
   const call = { address: cfg.profile, abi: profileAbi, functionName: "createProfile", args: [username, `ens://${username}.${cfg.ensParent}`] };
   await act({
     title: "Create your profile",
@@ -477,12 +492,16 @@ $("signup").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () =
     rows: [["You sign", "A transaction from your wallet"], ["Network fee", await feeFor(call)], ["Imshubs fee", NOFEE], ["Funds moved", "None"]],
     steps: ["Confirm in your wallet", "Waiting for Sepolia to confirm", "Profile created"],
   }, async (step) => {
+    await pub.simulateContract({ ...call, account });
     step(0); const hash = await wallet.writeContract(call);
     step(1); await pub.waitForTransactionReceipt({ hash });
     step(2); await renderAccount();
     return `Profile <b>${esc(username)}</b> created. Next, claim your ENS name. ${txLink(hash)}`;
   });
 }); };
+
+// Every request signed for the server expires and works once.
+const signedRequest = () => ({ expires: Math.floor(Date.now() / 1000) + REQUEST_LIFETIME_SECONDS, nonce: toHex(crypto.getRandomValues(new Uint8Array(16))) });
 
 async function post(path, body) {
   if (!cfg.workerUrl) throw new Error("Server address is not configured yet");
@@ -500,18 +519,18 @@ async function api(path) {
 
 $("claim-btn").onclick = (e) => busy(e.target, async () => {
   needWallet();
-  const p = await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "getProfile", args: [account] });
-  const body = { username: p.username, address: account };
+  const username = await usernameOf(account);
+  const full = `${username}.${cfg.ensParent}`;
+  const body = { username, address: account };
   await act({
     title: "Claim your ENS name",
-    what: `Issues <b>${esc(p.username)}.${esc(cfg.ensParent)}</b> and writes its records on Sepolia: your wallet, your role, an agent description and the Imshubs contract addresses.`,
+    what: `Issues <b>${esc(full)}</b> and writes its records on Sepolia: your wallet, your role, an agent description and the Imshubs contract addresses.`,
     rows: [["You sign", "A message only. No transaction"], ["Network fee", FREE], ["Imshubs fee", NOFEE], ["Control", "The name points to your wallet. It gives no one access to your funds"]],
     steps: ["Sign the message in your wallet", "Writing your ENS records on Sepolia", "Name live"],
   }, async (step) => {
     // On a phone the page is suspended while the wallet app is open, so the reply can be lost even though the
     // claim went through. Watch the chain too: once the name points to this wallet, the claim is done.
-    const full = `${p.username}.${cfg.ensParent}`;
-    const live = async () => { try { return (await resolveIdentity(full)).address.toLowerCase() === account.toLowerCase(); } catch { return false; } };
+    const live = async () => String(await ensText(full, ENS_KEYS.address)).toLowerCase() === account.toLowerCase();
     let stop = () => {}, seen = null;
     if (!(await live())) {
       seen = new Promise((resolve) => {
@@ -523,6 +542,7 @@ $("claim-btn").onclick = (e) => busy(e.target, async () => {
     }
     step(0);
     const normal = (async () => {
+      Object.assign(body, signedRequest());
       body.signature = await wallet.signMessage({ message: claimMessage(body) });
       step(1); return await post("/claim", body);
     })();
@@ -543,20 +563,12 @@ async function checkSeller() {
   show("", `<span class="muted">Checking this seller...</span>`);
   try {
     const { address, name } = await resolveIdentity(raw);
-    const [[score, count], has] = await Promise.all([
-      readScore(address),
-      pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "hasProfile", args: [address] }),
-    ]);
-    const record = name ? await pub.getEnsText({ name, key: "imshubs.address" }).catch(() => null) : null;
-    const username = has ? (await pub.readContract({ address: cfg.profile, abi: profileAbi, functionName: "getProfile", args: [address] })).username : "";
-    const stats = `Score <b>${esc(score)}</b> from ${esc(count)} outcomes`;
-    if (name && record && getAddress(record) === address && username && name.split(".")[0] === username) {
-      show("good", `<b>Verified member.</b> ${esc(name)} belongs to wallet <code>${esc(short(address))}</code>. ${stats}.`);
-    } else if (name) {
-      show("warn", `<b>Not verified.</b> ${esc(name)} points to <code>${esc(short(address))}</code>, but it is not a matching Imshubs member record. ${stats}. Check with the seller before you send money.`);
-    } else {
-      show(has ? "good" : "warn", has ? `Wallet <code>${esc(short(address))}</code> has the Imshubs profile <b>${esc(username)}</b>. ${stats}.` : `Wallet <code>${esc(short(address))}</code> has no Imshubs profile yet. ${stats}.`);
-    }
+    const [standing, username] = await Promise.all([readStanding(address), usernameOf(address)]);
+    const line = `Score <b>${esc(standing.score)}</b>: ${esc(standingLine(standing))}.`;
+    const wallet = `<code>${esc(short(address))}</code>`;
+    if (name && username && name.split(".")[0] === username) show("good", `<b>Verified member.</b> ${esc(name)} belongs to wallet ${wallet}. ${line}`);
+    else if (name) show("warn", `<b>Not verified.</b> ${esc(name)} points to ${wallet}, but it is not a matching Imshubs member record. ${line} Check with the seller before you send money.`);
+    else show(username ? "good" : "warn", username ? `Wallet ${wallet} has the Imshubs profile <b>${esc(username)}</b>. ${line}` : `Wallet ${wallet} has no Imshubs profile yet. ${line}`);
   } catch {
     show("bad", `<b>No member found</b> for "${esc(raw)}". Check the spelling, or paste the seller's wallet address.`);
   }
@@ -564,40 +576,60 @@ async function checkSeller() {
 $("d-seller").addEventListener("input", () => { clearTimeout(sellerTimer); sellerTimer = setTimeout(checkSeller, 450); });
 
 // ---------- deals ----------
+// The limits come from the contract (smallest deal) and the server (largest deal, longest delivery).
+async function renderLimits() {
+  const [min, limits] = await Promise.all([readEscrow("minAmount").catch(() => null), cfg.workerUrl ? api("/limits").catch(() => null) : null]);
+  const amount = $("d-amt"), days = $("d-days");
+  if (min !== null) amount.min = formatEther(min);
+  if (limits) { amount.max = formatEther(BigInt(limits.maxDealWei)); days.max = limits.maxDeliveryDays; }
+  if (min !== null && limits) $("d-amt-hint").textContent = `Between ${eth(min)} and ${eth(limits.maxDealWei)} in this demo.`;
+  $("d-server").hidden = Boolean(limits);
+}
+
+// The readable terms and delivery note live on the server, and their hashes live on-chain. Each
+// side also keeps a copy in this browser, so a lost server copy can be put back.
+const copyKey = (id) => `imshubs.deal.${cfg.escrow.slice(2, 10)}.${id}`;
+const localCopy = (id) => { try { return JSON.parse(localStorage.getItem(copyKey(id))) || {}; } catch { return {}; } };
+const keepCopy = (id, part) => { try { localStorage.setItem(copyKey(id), JSON.stringify({ ...localCopy(id), ...part })); } catch {} };
+const hashOf = (text) => keccak256(toBytes(text));
+const termsMatch = (chain, terms) => Boolean(terms) && hashOf(canonicalTerms(terms)) === chain.termsHash;
+const deliveryMatches = (chain, delivery) => Boolean(delivery) && hashOf(canonicalDelivery(delivery)) === chain.deliveryHash;
+
 $("newdeal").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
   needWallet();
-  const sellerInput = $("d-seller").value;
-  const { address: seller, name } = await resolveIdentity(sellerInput);
-  const terms = { item: $("d-item").value.trim(), quantity: Number($("d-qty").value), maxDays: Number($("d-days").value) };
+  const { address: seller, name } = await resolveIdentity($("d-seller").value);
+  const terms = { item: $("d-item").value.trim(), quantity: Number($("d-qty").value), maxDays: Number($("d-days").value), ref: toHex(crypto.getRandomValues(new Uint8Array(8))) };
   const amountWei = parseEther($("d-amt").value || "0").toString();
   const body = { buyer: account, seller, amountWei, terms };
-  const [score, count] = await readScore(seller);
+  const standing = await readStanding(seller);
   await act({
     title: "Open a deal",
-    what: "Asks the Imshubs platform to open an escrow for these terms. Nothing is paid yet: you fund it in the next step.",
-    rows: [["Seller", `${esc(name || short(seller))} · score <b>${esc(score)}</b> from ${esc(count)} outcomes`], ["Terms", `${esc(terms.quantity)} x ${esc(terms.item)} within ${esc(terms.maxDays)} days`], ["Amount", eth(amountWei)],
+    what: "Asks the Imshubs platform to open this deal. Nothing is paid yet. The seller has to accept first, and then you fund it.",
+    rows: [["Seller", `${esc(name || short(seller))} · score <b>${esc(standing.score)}</b><br><small>${esc(standingLine(standing))}</small>`], ["Terms", `${esc(terms.quantity)} x ${esc(terms.item)} within ${esc(terms.maxDays)} days of payment`], ["Amount", eth(amountWei)],
       ["You sign", "A message only. No transaction"], ["Network fee", FREE], ["Imshubs fee", NOFEE]],
-    steps: ["Sign the deal request in your wallet", "Opening the escrow on Sepolia", "Deal open"],
+    steps: ["Sign the deal request in your wallet", "Opening the deal on Sepolia", "Deal open"],
   }, async (step) => {
-    step(0); body.signature = await wallet.signMessage({ message: dealMessage(body) });
-    step(1); const r = await post("/deal", body);
+    step(0); Object.assign(body, signedRequest()); body.signature = await wallet.signMessage({ message: dealMessage(body) });
+    step(1); const r = await post("/deal", body); keepCopy(r.id, { terms });
     step(2); await renderDeals();
-    return `Deal #${esc(r.id)} is open. Fund it from Your deals. ${txLink(r.tx)}`;
+    return `Deal #${esc(r.id)} is open. The seller has to accept it before you can pay. ${txLink(r.tx)}`;
   });
 }); };
 
-const STAGES = ["Opened", "Funded", "Delivered", "Settled"];
-function track(d) {
-  const reached = d.state === "Created" ? 1 : d.state === "Funded" ? (d.delivery ? 3 : 2) : 4;
-  const bad = d.state === "Cancelled";
-  return `<ol class="track">${STAGES.map((s, i) => `<li class="${i < reached ? (bad && i === 3 ? "bad" : "done") : ""}">${i === 3 && d.state === "Disputed" ? "In dispute" : s}</li>`).join("")}</ol>`;
+const STAGES = ["Opened", "Accepted", "Funded", "Delivered", "Settled"];
+const REACHED = { Created: 1, Accepted: 2, Funded: 3, Delivered: 4, Disputed: 4 };
+const STATE_TEXT = { Created: "Waiting for seller", Accepted: "Waiting for payment", Funded: "Waiting for delivery", Delivered: "Buyer is checking", Disputed: "In dispute" };
+function track(state) {
+  const reached = REACHED[state] ?? STAGES.length, stopped = state === "Cancelled" || state === "Refunded";
+  return `<ol class="track">${STAGES.map((s, i) => `<li class="${i < reached ? (stopped && i === STAGES.length - 1 ? "bad" : "done") : ""}">${i === STAGES.length - 1 ? (state === "Disputed" ? "In dispute" : stopped ? state : s) : s}</li>`).join("")}</ol>`;
 }
 
 let dealSig = "", dealsRefreshing = false;
 async function renderDeals(quiet = false) {
   const live = $("deal-list");
   if (!quiet) { dealSig = await buildDeals(live, false); stampLive(); return; }
-  if (dealsRefreshing || !account || !$("modal").hidden || $("deals").hidden || document.hidden) return;
+  const typing = live.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if (dealsRefreshing || typing || !account || !$("modal").hidden || $("deals").hidden || document.hidden) return;
   dealsRefreshing = true;
   try {
     const tmp = document.createElement("div");
@@ -614,101 +646,249 @@ function stampLive() {
 setInterval(() => renderDeals(true), 12000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) renderDeals(true); });
 
-async function buildDeals(box, quiet) {
-  if (!account) { box.innerHTML = `<div class="card"><p class="hint" style="margin:0">Connect your wallet to see your deals.</p></div>`; return "none"; }
-  if (!cfg.workerUrl) { box.innerHTML = "<p class='hint'>Server not configured.</p>"; return "none"; }
-  if (!quiet) box.innerHTML = `<div class="card"><div class="skel skel-line w40"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div></div>`;
-  const sig = [];
-  const { ids } = await api(`/deals/${account}`);
-  const pending = await pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "pendingWithdrawals", args: [account] });
-  // The contract checks deadlines against the chain's clock, so the app uses the same one.
-  const chainNow = Number((await pub.getBlock({ blockTag: "latest" }).catch(() => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }))).timestamp);
-  box.innerHTML = "";
-  sig.push(String(pending), ids.join(","));
-  if (pending > 0n) {
-    const w = document.createElement("div");
-    w.className = "card";
-    w.innerHTML = `<b>${eth(pending)}</b> is waiting for you in the escrow contract.<div class="actions"><button>Withdraw</button></div>`;
-    w.querySelector("button").onclick = (e) => busy(e.target, async () => {
-      const call = { address: cfg.escrow, abi: escrowAbi, functionName: "withdraw" };
-      await act({ title: "Withdraw", what: "Sends the balance the escrow contract holds for you to your wallet.",
-        rows: [["Amount", eth(pending)], ["You sign", "A transaction from your wallet"], ["Network fee", await feeFor(call)], ["Imshubs fee", NOFEE]],
-        steps: ["Confirm in your wallet", "Waiting for Sepolia to confirm", "Withdrawn"] },
-      async (step) => { step(0); const h = await wallet.writeContract(call); step(1); await pub.waitForTransactionReceipt({ hash: h }); step(2); await renderDeals(); return `Withdrawn. ${txLink(h)}`; });
-    });
-    box.append(w);
-  }
-  if (!ids.length) { box.insertAdjacentHTML("beforeend", `<div class="card"><p class="hint" style="margin:0">No deals yet. Start one above.</p></div>`); return sig.join("|"); }
-  for (const id of ids.slice().reverse()) {
-    const d = await api(`/deal/${id}`);
-    const isBuyer = d.buyer === account, isSeller = d.seller === account;
-    const rec = evaluateDelivery(d.terms, d.delivery);
-    const chain = await pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: "getDeal", args: [BigInt(id)] }).catch(() => null);
-    const nowSec = chainNow;
-    const when = (t) => new Date(Number(t) * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    const relDeadline = chain ? Number(chain.releaseDeadline) : 0, disDeadline = chain ? Number(chain.disputeDeadline) : 0;
-    sig.push(`${id}:${d.state}:${JSON.stringify(d.delivery || null)}:${nowSec > relDeadline}:${nowSec > disDeadline}`);
-    const other = isBuyer ? d.seller : d.buyer;
-    const otherName = await nameFor(other).catch(() => null);
-    const el = document.createElement("div");
-    el.className = "card";
-    el.dataset.role = isBuyer ? "buyer" : "seller";
-    el.innerHTML = `<div class="deal-head"><strong>Deal #${esc(id)}</strong> <span class="tag ${esc(d.state)}">${esc(d.state)}</span><small>${isBuyer ? "you are the buyer" : "you are the seller"}</small></div>
-      ${track(d)}
-      <dl><dt>Terms</dt><dd>${esc(d.terms.quantity)} x ${esc(d.terms.item)} within ${esc(d.terms.maxDays)} days</dd>
-      <dt>Amount</dt><dd>${eth(d.amount)}</dd>
-      <dt>${isBuyer ? "Seller" : "Buyer"}</dt><dd><span class="party">${avatarHtml(other, otherName || "?")}${otherName ? `<b>${esc(otherName)}</b><span class="chip good">ENS verified</span>` : `<span class="mono">${esc(short(other))}</span>`}</span></dd>
-      ${d.state === "Funded" || d.state === "Disputed" ? `<dt>Held in escrow</dt><dd><b>${eth(d.amount)}</b> <a href="${scan("address", esc(cfg.escrow))}" target="_blank" rel="noopener">verify on Etherscan</a></dd>` : ""}
-      <dt>Delivery</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)} in ${esc(d.delivery.days)} days` : "not submitted"}</dd></dl>
-      ${d.state === "Funded" && d.delivery ? `<div class="agent"><b>Buyer agent check</b><dl style="margin-top:.4rem"><dt>Agent says</dt><dd><b class="${rec.action === "release" ? "ok" : "bad"}">${esc(rec.action)}</b>: ${esc(rec.reasons.join("; "))}</dd></dl><small class="hint">Transparent rules compare the delivery with the agreed terms. You make the final decision.</small></div>` : ""}
-      ${d.state === "Funded" && relDeadline ? `<p class="hint" style="margin:.5rem 0 0">${isBuyer ? `Release or dispute before <b>${esc(when(relDeadline))}</b>. After that, if you have done neither, the seller can collect the payment.` : nowSec > relDeadline ? `The buyer did not release or dispute in time. You can collect your payment now.` : `If the buyer does nothing, you can collect the payment after <b>${esc(when(relDeadline))}</b>.`}</p>` : ""}
-      ${d.state === "Disputed" && disDeadline ? `<p class="hint" style="margin:.5rem 0 0">${nowSec > disDeadline ? "The platform did not settle in time. Either of you can now claim an even split." : `The platform has until <b>${esc(when(disDeadline))}</b> to settle. If it does not, either of you can claim an even split.`}</p>` : ""}
-      <div class="actions"></div>`;
-    const actions = el.querySelector(".actions");
-    const add = (labelText, cls, work) => { const b = document.createElement("button"); b.textContent = labelText; if (cls) b.className = cls; b.onclick = () => busy(b, async () => { await work(); }); actions.append(b); };
-    const send = async (spec, call) => act({ ...spec, rows: [...spec.rows, ["You sign", "A transaction from your wallet"], ["Network fee", await feeFor(call)], ["Imshubs fee", NOFEE]], steps: ["Confirm in your wallet", "Waiting for Sepolia to confirm", spec.doneStep] },
-      async (step) => { step(0); const h = await wallet.writeContract(call); step(1); await pub.waitForTransactionReceipt({ hash: h }); step(2); await renderDeals(); return `${spec.doneStep}. ${txLink(h)}`; });
-    const escrowCall = (functionName, args, value) => ({ address: cfg.escrow, abi: escrowAbi, functionName, args, value });
+// The server keeps a list of each wallet's deals. If it is down, the same list is read from the chain.
+async function dealIds() {
+  if (cfg.workerUrl) try { return { ids: (await api(`/deals/${account}`)).ids, server: true }; } catch {}
+  const created = eventOf(escrowAbi, "EscrowCreated"), raised = eventOf(escrowAbi, "DisputeRaised");
+  const found = await Promise.all([
+    findLogs({ address: cfg.escrow, event: created, args: { buyer: account } }),
+    findLogs({ address: cfg.escrow, event: created, args: { seller: account } }),
+    findLogs({ address: cfg.escrow, event: raised, args: { arbiter: account } }),
+  ]);
+  const ids = [...new Set(found.flat().map((l) => l.args.escrowId))].sort((a, b) => (a < b ? -1 : 1));
+  return { ids: ids.map(String), server: false };
+}
 
-    if (isBuyer && d.state === "Created") add(`Fund ${eth(d.amount)} into escrow`, "", () => send({
-      title: "Fund the escrow", what: "Moves the deal amount from your wallet into the escrow contract. The contract holds it, not Imshubs, until you release or dispute.",
-      rows: [["Amount moved", `<b>${eth(d.amount)}</b> into the escrow contract`]], doneStep: "Funded" }, escrowCall("fundEscrow", [BigInt(id)], BigInt(d.amount))));
-    if (isBuyer && d.state === "Funded") {
-      add("Release funds", rec.action === "release" && d.delivery ? "rec" : "alt", () => send({
-        title: "Release funds to the seller", what: "Pays the seller from the escrow and records a completed deal. Both of you gain reputation (+10). This cannot be undone.",
-        rows: [["Amount moved", `<b>${eth(d.amount)}</b> to the seller`]], doneStep: "Released" }, escrowCall("release", [BigInt(id)])));
-      add("Dispute", rec.action === "dispute" && d.delivery ? "rec" : "alt", () => send({
-        title: "Raise a dispute", what: "Freezes the funds and asks the platform to settle by the agreed rules. The winner gains reputation (+5) and the loser loses some (-20).",
-        rows: [["Reason recorded", esc(d.delivery ? rec.reasons.join("; ") : "nothing was delivered")], ["Funds", "Stay in the escrow until settled"]], doneStep: "Dispute raised" },
-        escrowCall("raiseDispute", [BigInt(id), (d.delivery ? rec.reasons.join("; ") : "nothing was delivered").slice(0, 200)])));
-    }
-    if (isSeller && d.state === "Funded") {
-      const f = document.createElement("div");
-      f.className = "deliver";
-      f.innerHTML = `<div class="row"><label>Item delivered<input value="${esc(d.terms.item)}"></label><label>Quantity<input type="number" placeholder="${esc(d.terms.quantity)}"></label><label>Days taken<input type="number" placeholder="${esc(d.terms.maxDays)}"></label></div>`;
-      el.insertBefore(f, actions);
-      add("Submit delivery", "", async () => {
-        const [i, q, dy] = f.querySelectorAll("input");
-        const body = { id, delivery: { item: i.value, quantity: Number(q.value), days: Number(dy.value) } };
-        await act({ title: "Submit your delivery", what: "Reports what you delivered. The buyer's agent compares it with the agreed terms and the buyer decides.",
-          rows: [["Delivered", `${esc(body.delivery.quantity)} x ${esc(body.delivery.item)} in ${esc(body.delivery.days)} days`], ["You sign", "A message only. No transaction"], ["Network fee", "None"], ["Imshubs fee", NOFEE]],
-          steps: ["Sign the delivery in your wallet", "Sending to the platform", "Delivery submitted"] },
-        async (step) => { step(0); body.signature = await wallet.signMessage({ message: deliveryMessage(body) }); step(1); await post("/delivery", body); step(2); await renderDeals(); return "Delivery submitted. The buyer's agent will check it."; });
-      });
-    }
-    if (isSeller && d.state === "Funded" && relDeadline && nowSec > relDeadline) add("Collect payment", "rec", () => send({
-      title: "Collect your payment", what: "The buyer neither released nor disputed before the deadline, so the contract lets you collect. Both of you gain reputation (+10).",
-      rows: [["Amount moved", `<b>${eth(d.amount)}</b> to you`]], doneStep: "Payment collected" }, escrowCall("claimAfterDeadline", [BigInt(id)])));
-    if ((isBuyer || isSeller) && d.state === "Disputed" && disDeadline && nowSec > disDeadline) add("Claim even split", "alt", () => send({
-      title: "Claim the even split", what: "The platform did not settle the dispute in time, so the contract splits the funds in half between you and the other side. Nobody's reputation changes.",
-      rows: [["Funds", `<b>${eth(d.amount)}</b> split between buyer and seller`]], doneStep: "Split claimed" }, escrowCall("claimExpiredDispute", [BigInt(id)])));
-    if (d.state === "Disputed") add("Ask the platform to settle", "", () => act({
-      title: "Settle the dispute", what: "The platform applies the same published rules to the agreed terms and the delivery, then pays the winner from the escrow.",
-      rows: [["You sign", "Nothing"], ["Network fee", FREE], ["Imshubs fee", NOFEE]], steps: ["Settling on Sepolia", "Settled"] },
-    async (step) => { step(0); const r = await post("/resolve", { id }); step(1); await renderDeals(); return `Settled in favour of ${esc(short(r.winner))}: ${esc(r.reasons.join("; "))}. ${txLink(r.tx)}`; }));
-    box.append(el);
+// One deal: the state from the chain, the readable text from the server or this browser's copy.
+async function loadDeal(id, server) {
+  const chain = await readEscrow("getDeal", [BigInt(id)]);
+  const saved = server ? await api(`/deal/${id}`).catch(() => ({})) : {}, copy = localCopy(id);
+  const pick = (matches, part) => [saved[part], copy[part]].find((x) => matches(chain, x)) ?? null;
+  const terms = pick(termsMatch, "terms"), delivery = pick(deliveryMatches, "delivery");
+  const missing = { ...(terms && !saved.terms && { terms }), ...(delivery && !saved.delivery && { delivery }) };
+  if (server && Object.keys(missing).length) post("/details", { id, ...missing }).catch(() => {});
+  if (terms || delivery) keepCopy(id, { ...(terms && { terms }), ...(delivery && { delivery }) });
+  return { id, ...chain, state: STATES[chain.state], terms, delivery };
+}
+
+const statementCache = new Map();
+function statementsOf(d) {
+  const key = `${d.id}:${d.responded}`;
+  if (!statementCache.has(key)) statementCache.set(key, (async () => {
+    const args = { escrowId: BigInt(d.id) };
+    const [raised, answered] = await Promise.all(["DisputeRaised", "DisputeAnswered"].map((n) => findLogs({ address: cfg.escrow, event: eventOf(escrowAbi, n), args, max: 1 })));
+    return { reason: raised[0]?.args.reason, answer: answered[0]?.args.statement };
+  })().catch(() => { statementCache.delete(key); return {}; }));
+  return statementCache.get(key);
+}
+
+function saveCopyFile(d) {
+  const { id, platform, buyer, seller, arbiter, amount, termsHash, deliveryHash, terms, delivery } = d;
+  const text = JSON.stringify({ network: cfg.chainId, escrow: cfg.escrow, id, platform, buyer, seller, arbiter, amountWei: String(amount), termsHash, deliveryHash, terms, delivery }, null, 2);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = `imshubs-deal-${id}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const fileHash = async (file) => keccak256(new Uint8Array(await file.arrayBuffer()));
+
+// What each side should know at this step. `ended` means the step's deadline has passed.
+function guidance(d, role, ended, canRule) {
+  const by = `<b>${esc(when(d.deadline))}</b>`;
+  const lines = {
+    Created: {
+      buyer: ended ? "The seller did not accept in time. This offer has expired." : `Waiting for the seller to accept, until ${by}. You pay only after that.`,
+      seller: ended ? "This offer has expired." : `Read the terms and the arbiter above. Accepting means you agree to deliver on time. Open until ${by}.`,
+    },
+    Accepted: {
+      buyer: ended ? "This offer has expired." : `The seller accepted. Fund the escrow before ${by} to start the delivery time.`,
+      seller: ended ? "The buyer did not pay in time. This offer has expired." : `You accepted. Do not start until the buyer has funded the escrow. They have until ${by}.`,
+    },
+    Funded: {
+      buyer: ended ? "The seller did not deliver in time. You can take all your money back." : `The seller has until ${by} to deliver. If they do not, you can take all your money back.`,
+      seller: ended ? "The delivery time has passed, so the buyer can take their money back. If you did deliver, ask them to release." : `The money is in the escrow. Deliver and mark it here before ${by}. If you do not, the buyer can take the money back and it counts against your record.`,
+    },
+    Delivered: {
+      buyer: ended ? "Your checking time has ended. The seller can collect the payment now." : `Check what you received. Release or dispute before ${by}. If you do neither, the seller can collect.`,
+      seller: ended ? "The buyer did not release or dispute in time. You can collect your payment now." : `The buyer is checking. If they do nothing, you can collect after ${by}.`,
+    },
+    Disputed: {
+      buyer: ended ? "The arbiter did not rule in time. Either side can now claim an even split." : `The arbiter has until ${by} to rule. ${d.responded ? "The seller has answered." : `The seller can answer until <b>${esc(when(d.responseDeadline))}</b>.`}`,
+      seller: ended ? "The arbiter did not rule in time. Either side can now claim an even split." : d.responded ? `You have answered. The arbiter has until ${by} to rule.` : `Give your side before <b>${esc(when(d.responseDeadline))}</b>. After that the arbiter can rule without it.`,
+      arbiter: canRule ? `You can rule now. If you do not, either side can split the money after ${by}.` : `Wait for the seller's side. You can rule once they answer, or after <b>${esc(when(d.responseDeadline))}</b>.`,
+    },
+  };
+  return lines[d.state]?.[role] || "";
+}
+const when = (t) => new Date(Number(t) * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+async function buildDeals(box, quiet) {
+  const message = (text) => { box.innerHTML = `<div class="card"><p class="hint" style="margin:0">${text}</p></div>`; };
+  if (!account) { message("Connect your wallet to see your deals."); return "none"; }
+  if (!quiet) box.innerHTML = `<div class="card"><div class="skel skel-line w40"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div></div>`;
+  const [{ ids, server }, pending, block, pts] = await Promise.all([
+    dealIds(), readEscrow("pendingWithdrawals", [account]), pub.getBlock({ blockTag: "latest" }), points,
+  ]);
+  // The contract checks deadlines against the chain's clock, so the app uses the same one.
+  const now = block.timestamp;
+  const everyone = await Promise.all(ids.slice().reverse().map((id) => loadDeal(id, server)));
+  // An arbiter only needs the deals that reached a dispute.
+  const deals = everyone.filter((d) => d.arbiter !== account || ["Disputed", "Resolved"].includes(d.state));
+  const sig = [String(pending), String(server)];
+  box.innerHTML = server ? "" : `<div class="card notice">The Imshubs server is not answering, so your deals were read from the blockchain. You can still accept, pay, release, refund and dispute. New deals have to wait.</div>`;
+  if (pending > 0n) box.append(withdrawCard(pending));
+  $("filter-arbiter").hidden = !deals.some((d) => d.arbiter === account);
+  if (!deals.length) { box.insertAdjacentHTML("beforeend", `<div class="card"><p class="hint" style="margin:0">No deals yet. Start one above.</p></div>`); return sig.join("|"); }
+
+  for (const d of deals) {
+    const role = d.buyer === account ? "buyer" : d.seller === account ? "seller" : "arbiter";
+    const ended = now > d.deadline, canRule = d.responded || now > d.responseDeadline;
+    sig.push([d.id, d.state, d.responded, ended, canRule, Boolean(d.terms), Boolean(d.delivery)].join(":"));
+    box.append(await dealCard(d, { role, ended, canRule, pts }));
   }
   return sig.join("|");
+}
+
+function withdrawCard(pending) {
+  const w = document.createElement("div");
+  w.className = "card";
+  w.innerHTML = `<b>${eth(pending)}</b> is waiting for you in the escrow contract.<div class="actions"><button>Withdraw</button></div>`;
+  w.querySelector("button").onclick = (e) => busy(e.target, () => sendTx({
+    title: "Withdraw", what: "Sends the balance the escrow contract holds for you to your wallet.", rows: [["Amount", eth(pending)]], doneStep: "Withdrawn" }, "withdraw", []));
+  return w;
+}
+
+// Shows the confirmation, sends one escrow transaction and refreshes the list. `after` runs once it is confirmed.
+const sendTx = async (spec, functionName, args, { value, after } = {}) => {
+  const call = { address: cfg.escrow, abi: escrowAbi, functionName, args, value };
+  await act({ ...spec, rows: [...spec.rows, ["You sign", "A transaction from your wallet"], ["Network fee", await feeFor(call)], ["Imshubs fee", NOFEE]], steps: ["Confirm in your wallet", "Waiting for Sepolia to confirm", spec.doneStep] },
+    async (step) => {
+      await pub.simulateContract({ ...call, account }); // a refusal is explained before the wallet opens
+      step(0); const h = await wallet.writeContract(call);
+      step(1);
+      const receipt = await pub.waitForTransactionReceipt({ hash: h });
+      if (receipt.status !== "success") throw new Error("The transaction did not go through. Nothing changed. Refresh and try again.");
+      if (after) await after();
+      step(2); await renderDeals();
+      return `${spec.doneStep}. ${txLink(h)}`;
+    });
+};
+
+async function dealCard(d, { role, ended, canRule, pts }) {
+  const id = BigInt(d.id), amount = eth(d.amount), holding = ["Funded", "Delivered", "Disputed"].includes(d.state);
+  const [buyer, seller, arbiter] = await Promise.all([d.buyer, d.seller, d.arbiter].map(nameFor));
+  const person = (address, known) => address === account ? "<b>You</b>" : `<span class="party">${avatarHtml(address, known?.name || "?")}${known ? `<b>${esc(known.name)}</b>${known.verified ? '<span class="chip good">ENS verified</span>' : ""}` : `<span class="mono">${esc(short(address))}</span>`}</span>`;
+  const advice = d.terms && d.state === "Delivered" && role === "buyer" ? evaluateDelivery(d.terms, d.delivery) : null;
+  const said = d.state === "Disputed" ? await statementsOf(d) : null;
+  const gain = pts ? ` (+${pts.completed})` : "", win = pts ? ` (+${pts.won})` : "", loss = pts ? ` (−${pts.loss})` : "";
+
+  const el = document.createElement("div");
+  el.className = "card";
+  el.dataset.role = role;
+  el.dataset.deal = d.id;
+  el.innerHTML = `<div class="deal-head"><strong>Deal #${esc(d.id)}</strong> <span class="tag ${esc(d.state)}">${esc(STATE_TEXT[d.state] || d.state)}</span><small>${role === "arbiter" ? "you are the arbiter" : `you are the ${role}`}</small></div>
+    ${track(d.state)}
+    <dl><dt>Terms</dt><dd>${d.terms ? `${esc(d.terms.quantity)} x ${esc(d.terms.item)} within ${esc(d.terms.maxDays)} days of payment` : `Not available right now. Ask the other side for their copy. Hash on-chain: <span class="mono">${esc(short(d.termsHash))}</span>`}</dd>
+    <dt>Amount</dt><dd>${holding ? `<b>${amount}</b> held in escrow. <a href="${scan("address", esc(cfg.escrow))}" target="_blank" rel="noopener">Verify on Etherscan</a>` : amount}</dd>
+    <dt>Buyer</dt><dd>${person(d.buyer, buyer)}</dd><dt>Seller</dt><dd>${person(d.seller, seller)}</dd>
+    <dt>Arbiter</dt><dd>${person(d.arbiter, arbiter)}<small class="muted block">Rules only if the buyer disputes the delivery.</small></dd>
+    ${BigInt(d.deliveryHash) !== 0n ? `<dt>Seller reports</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)}${d.delivery.fileHash ? `<small class="muted block">File fingerprint <span class="mono">${esc(short(d.delivery.fileHash))}</span></small>` : ""}` : "Marked as delivered. The details are not available right now."}</dd>` : ""}</dl>
+    ${said ? `<div class="statements"><div><b>Buyer says</b><p>${esc(said.reason || "No reason given.")}</p></div><div><b>Seller says</b><p>${esc(said.answer || (d.responded ? "Answer could not be loaded." : "No answer yet."))}</p></div></div>` : ""}
+    ${advice ? `<div class="agent"><b>Buyer agent check</b><p>Suggests: <b class="${advice.action === "release" ? "ok" : "bad"}">${esc(advice.action)}</b>, because ${esc(advice.reasons.join("; "))}.</p><small class="hint">It only compares the terms with what the seller typed. It cannot see what you received, so check before you decide.</small></div>` : ""}
+    <p class="hint guide">${guidance(d, role, ended, canRule)}</p>
+    <div class="extra"></div><div class="actions"></div>`;
+
+  const actions = el.querySelector(".actions"), extra = el.querySelector(".extra");
+  const add = (label, cls, work) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls; b.onclick = () => busy(b, async () => { await work(); }); actions.append(b); };
+  const field = (html) => { const f = document.createElement("div"); f.className = "deliver"; f.innerHTML = html; extra.append(f); return f; };
+  const need = (f, text) => { const v = f.querySelector("textarea").value.trim(); if (!v) throw new Error(text); return v; };
+  const other = role === "buyer" ? "seller" : "buyer";
+
+  // Before any money moves
+  if (["Created", "Accepted"].includes(d.state)) {
+    if (!ended && role === "seller" && d.state === "Created") add("Accept deal", "", () => sendTx({
+      title: "Accept this deal", what: "You agree to the terms, the delivery time and the arbiter named on this deal. The buyer can pay once you accept.",
+      rows: [["You will receive", `<b>${amount}</b> when the buyer releases`], ["If you do not deliver in time", `The buyer is refunded and it counts against your record${loss}`]], doneStep: "Accepted" }, "acceptDeal", [id]));
+    if (!ended && role === "buyer" && d.state === "Accepted") add(`Fund ${amount} into escrow`, "", () => sendTx({
+      title: "Fund the escrow", what: "Moves the deal amount from your wallet into the escrow contract. The contract holds it, not Imshubs and not the seller.",
+      rows: [["Amount moved", `<b>${amount}</b> into the escrow contract`]], doneStep: "Funded" }, "fundEscrow", [id], { value: d.amount }));
+    const label = ended ? "Clear expired offer" : role === "seller" && d.state === "Created" ? "Decline" : "Cancel deal";
+    add(label, "alt", () => sendTx({ title: label, what: "Closes this deal. No money has moved, and nobody's record changes.", rows: [["Funds", "None"]], doneStep: "Cancelled" }, "cancel", [id]));
+  }
+
+  // Seller delivers
+  if (role === "seller" && d.state === "Funded" && !ended) {
+    const f = field(`<div class="row"><label>Item delivered<input class="v-item" value="${esc(d.terms?.item)}"></label><label>Quantity<input class="v-qty" type="number" min="0" step="any" placeholder="${esc(d.terms?.quantity)}"></label></div>
+      <label>File you delivered (optional)<input class="v-file" type="file"></label><small class="hint">The file stays on your device. Only its fingerprint is recorded, so the buyer can check they got the same file. Send the file to the buyer yourself.</small>`);
+    add("Mark as delivered", "", async () => {
+      const item = f.querySelector(".v-item").value.trim(), quantity = Number(f.querySelector(".v-qty").value), file = f.querySelector(".v-file").files[0];
+      if (!item || !(quantity > 0)) throw new Error("Enter what you delivered and how many");
+      const delivery = { item, quantity, fileHash: file ? await fileHash(file) : "" };
+      await sendTx({ title: "Mark as delivered", what: "Records on-chain that you have delivered, and starts the buyer's checking time.",
+        rows: [["Delivered", `${esc(quantity)} x ${esc(item)}`], ["File", file ? esc(file.name) : "None"]], doneStep: "Marked as delivered" },
+      "markDelivered", [id, hashOf(canonicalDelivery(delivery))], { after: async () => { keepCopy(d.id, { delivery }); await post("/details", { id: d.id, delivery }).catch(() => {}); } });
+    });
+  }
+
+  // Buyer checks a delivered file
+  if (role !== "seller" && d.delivery?.fileHash && ["Delivered", "Disputed"].includes(d.state)) {
+    const f = field(`<label>Check the file you received<input class="v-check" type="file"></label><small class="v-result hint" aria-live="polite">Compares it with the seller's fingerprint. The file stays on your device.</small>`);
+    f.querySelector(".v-check").onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const same = (await fileHash(file)) === d.delivery.fileHash, out = f.querySelector(".v-result");
+      out.className = `v-result ${same ? "ok" : "bad"}`;
+      out.textContent = same ? "Same file. This is exactly the file the seller recorded." : "Different file. This is not the file the seller recorded.";
+    };
+  }
+
+  // Buyer settles
+  if (role === "buyer" && holding) {
+    if (d.state === "Funded" && ended) add("Take my money back", "", () => sendTx({
+      title: "Take your money back", what: "The seller did not deliver in time, so the contract returns the full amount to you. This is recorded as not delivered for the seller.",
+      rows: [["Amount returned", `<b>${amount}</b> to you`]], doneStep: "Money returned" }, "reclaimUndelivered", [id]));
+    add(d.state === "Delivered" ? "Release payment" : "Release anyway", d.state === "Delivered" ? "" : "alt", () => sendTx({
+      title: "Release payment to the seller", what: `Pays the seller from the escrow and records a completed deal. Both of you gain reputation${gain}. This cannot be undone.`,
+      rows: [["Amount moved", `<b>${amount}</b> to the seller`]], doneStep: "Released" }, "release", [id]));
+    if (d.state === "Delivered" && !ended) {
+      const f = field(`<label>Something wrong? Tell the arbiter what happened<textarea rows="2" maxlength="${STATEMENT_LIMIT}" placeholder="e.g. Only 2 of the 4 reports arrived"></textarea></label>`);
+      add("Dispute", "alt", async () => {
+        const reason = need(f, "Write what is wrong with the delivery first");
+        await sendTx({ title: "Dispute this delivery", what: `Freezes the money and asks the arbiter to rule after hearing the seller. The winner gains reputation${win} and the loser loses some${loss}. What you wrote is public and permanent.`,
+          rows: [["You say", esc(reason)], ["Funds", "Stay in the escrow until settled"]], doneStep: "Dispute raised" }, "raiseDispute", [id, reason]);
+      });
+    }
+  }
+
+  // Seller settles
+  if (role === "seller" && holding) {
+    if (d.state === "Delivered" && ended) add("Collect payment", "", () => sendTx({
+      title: "Collect your payment", what: `The buyer neither released nor disputed in time, so the contract lets you collect. Both of you gain reputation${gain}.`,
+      rows: [["Amount moved", `<b>${amount}</b> to you`]], doneStep: "Payment collected" }, "claimAfterDeadline", [id]));
+    if (d.state === "Disputed" && !d.responded) {
+      const f = field(`<label>Your side of the story<textarea rows="2" maxlength="${STATEMENT_LIMIT}" placeholder="e.g. All 4 reports were sent by email on Monday"></textarea></label>`);
+      add("Send my answer", "", async () => {
+        const statement = need(f, "Write your answer first");
+        await sendTx({ title: "Answer the dispute", what: "Sends your side to the arbiter. You can answer once. What you write is public and permanent.", rows: [["You say", esc(statement)]], doneStep: "Answer sent" }, "answerDispute", [id, statement]);
+      });
+    }
+    add("Refund buyer", "alt", () => sendTx({
+      title: "Refund the buyer", what: "Returns the full amount to the buyer and closes the deal. Nobody's record changes. This cannot be undone.",
+      rows: [["Amount returned", `<b>${amount}</b> to the buyer`]], doneStep: "Refunded" }, "refund", [id]));
+  }
+
+  // Arbiter rules
+  if (role === "arbiter" && d.state === "Disputed" && canRule) for (const [who, address] of [["buyer", d.buyer], ["seller", d.seller]]) {
+    add(`Rule for the ${who}`, "alt", () => sendTx({
+      title: `Rule for the ${who}`, what: `Pays the full amount to the ${who}. The ${who} gains reputation${win} and the other side loses some${loss}. This is final.`,
+      rows: [["Amount moved", `<b>${amount}</b> to the ${who}`]], doneStep: `Ruled for the ${who}` }, "resolveDispute", [id, address]));
+  }
+  if (role !== "arbiter" && d.state === "Disputed" && ended) add("Claim even split", "", () => sendTx({
+    title: "Claim the even split", what: `The arbiter did not rule in time, so the contract splits the money in half between you and the ${other}. Nobody's record changes.`,
+    rows: [["Funds", `<b>${amount}</b> split between buyer and seller`]], doneStep: "Split claimed" }, "claimExpiredDispute", [id]));
+
+  if (d.terms) add("Save a copy", "alt quiet", async () => saveCopyFile(d));
+  return el;
 }
 
 // ---------- developers ----------
@@ -736,6 +916,7 @@ document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = (e) => { e.p
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden && !$("m-cancel").hidden) $("m-cancel").click(); });
 
 renderDirectory();
+renderLimits();
 renderContracts();
 renderAccount();
 renderDeals();

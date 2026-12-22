@@ -1,0 +1,5 @@
+{
+  "minAmountEth": "0.001",
+  "responseWindowSeconds": 86400,
+  "resolutionWindowSeconds": 259200
+}

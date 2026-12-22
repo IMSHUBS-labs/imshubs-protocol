@@ -1,135 +1,105 @@
 # IMSHUBS Protocol
 
-**Independent Market System Hubs.** An open trust layer for commerce: a portable profile and a portable reputation that belong to the user, with non-custodial escrow as the first way to earn it.
+**Independent Market System Hubs.** An open trust layer for commerce: a profile and a track record that belong to the user, with non-custodial escrow as the first way to earn one.
 
-**Source verified on Sepolia Etherscan:** [Profile](https://sepolia.etherscan.io/address/0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067#code), [Reputation](https://sepolia.etherscan.io/address/0x60523056074eB675eE02C204983Df84f5853bC5E#code), [Escrow](https://sepolia.etherscan.io/address/0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b#code).
+Reputation is stuck inside each platform. Someone who spent years earning a good record starts again at zero on the next platform, and the history stays in a company's database. IMSHUBS is not a marketplace. It is open source infrastructure that platforms can plug into, so the record moves with the person.
 
-Today, reputation is stuck inside each platform. A merchant, supplier, freelancer or tenant who spent years earning a good record starts again at zero on the next platform, and the history stays in a company's database instead of belonging to the person who earned it. IMSHUBS is not a marketplace. It is open source infrastructure that any business can plug into, so that trust moves with the user.
+**Status:** version 0.2, on a test network. **Not audited. Do not use with real funds.**
 
-### The layer, and the first reporter
+## What makes the record worth reading
 
-- **The layer** is the `Reputation` contract plus the `Profile` contract, with an ENS name (`username.imshubs.eth`) as the readable identity. Any approved platform can read a score for any address, including people it has never served.
-- **A reporter** is anything allowed to write an outcome into that layer, such as "completed a deal" or "lost a dispute". `Escrow` is the first reporter: when a deal settles, it records the result by itself.
-- **Other reporters** can be added by the registry owner with `setReporter`. A payments company could report on-time payments, a rental platform could report completed tenancies, a freelance platform could report delivered jobs. These are examples of what the design allows. None of these companies has integrated today.
+Ratings and reviews record opinions. IMSHUBS records what happened to deals that both sides agreed to and that were actually funded:
 
-## How it works
+- **Nobody is recorded without agreeing.** A seller accepts a deal before the buyer can pay.
+- **Losses stay visible.** The record keeps completed deals, disputes won and lost, missed deliveries, value, and the number of different partners. The score is only a summary.
+- **Reporters say what happened, not how many points it is worth.** Each one can write only for its own platform.
+- **The same two wallets cannot keep raising each other's score.** Only their first three outcomes add points, and the record shows how few partners were involved.
 
-Three contracts, kept small on purpose.
+## How a deal works
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| 1. Open | Platform | Names the buyer, seller, amount, terms and arbiter |
+| 2. Accept | Seller | Agrees to the terms and the arbiter |
+| 3. Fund | Buyer | The contract holds the money |
+| 4. Deliver | Seller | Marks it delivered, with a hash of what was delivered |
+| 5. Release | Buyer | The seller is paid and both records grow |
+
+**When something goes wrong:**
+
+| Situation | What happens |
+| --- | --- |
+| Nobody accepts or pays within 7 days | The offer expires and anyone can clear it |
+| The seller misses the delivery date | The buyer takes back the full amount, and it counts against the seller |
+| Both agree to stop, or the seller cannot deliver | The seller refunds the buyer |
+| The buyer goes quiet after delivery | The seller collects when the checking time ends |
+| The buyer disputes the delivery | The seller has 1 day to answer, then the arbiter rules |
+| The arbiter does not rule within 3 more days | Either side can split the money evenly |
+
+## Contracts
 
 | Contract | What it does |
 | --- | --- |
-| `Reputation` | Holds a portable score per user address, plus the score earned on each platform. Only platforms approved by the registry owner can have reputation recorded against them. |
-| `Escrow` | Holds funds for a deal between a buyer and a seller. The platform that opens the deal never holds the money. Every settled deal feeds the `Reputation` registry. |
-| `Profile` | Minimal user-owned identity: a unique username and a pointer to off-chain profile data. |
+| [`Reputation`](contracts/Reputation.sol) | The track record and score for each address, overall and per platform |
+| [`Escrow`](contracts/Escrow.sol) | Holds the money for a deal. The platform that opens a deal never holds it and cannot rule on it |
+| [`Profile`](contracts/Profile.sol) | A unique username and a pointer to off-chain profile data |
 
-The flow for one deal:
-
-1. An approved platform opens a deal: `createEscrow(buyer, seller, amount, termsHash, releaseWindow)`.
-2. The buyer funds it. Funds are held by the contract.
-3. The buyer releases the funds when satisfied. Both sides gain reputation.
-4. If something goes wrong, either side raises a dispute and the platform resolves it. The winner gains reputation and the loser loses some.
-5. If the buyer goes quiet, the seller can claim after the release deadline. If the platform never resolves a dispute, the funds are split evenly after the resolution window.
-
-Because reputation is stored against the user's address, a second platform that has never seen this user can read their score before deciding how much to trust them. See [docs/integration.md](docs/integration.md) for how a platform reads scores, reports outcomes from its own system, or uses the escrow.
-
-Evidence that it works (tests, live Sepolia checks and contract links) is collected in [docs/evidence.md](docs/evidence.md).
+The addresses in use are in [deployments/sepolia.json](deployments/sepolia.json).
 
 ## Try it
 
+Live app on the Sepolia test network: https://imshubs-app.pages.dev
+
+1. **No wallet:** open Discover and search for `tunde`. The record is read live from the chain. Members marked "demo account" were set up by us.
+2. **A full deal, two test wallets:** create a profile in each, open a deal from one, accept it from the other, then fund, deliver and release. Free test ETH comes from the [Google](https://cloud.google.com/application/web3/faucet/ethereum/sepolia) or [Alchemy](https://www.alchemy.com/faucets/ethereum-sepolia) faucet. Never use a wallet that holds real funds.
+
+On your own machine, with Node 22:
+
 ```bash
-npm install
-npm test            # run the test suite
-npm run coverage    # coverage report
-npm run demo        # local demo: a deal on one platform, reputation read from another
+npm ci
+npm test        # contracts, shared code and agents
+npm run demo    # a deal on one platform, the record read from another
 ```
 
-The demo shows a supplier completing a deal on a supplier marketplace, then a separate trade network reading the supplier's portable score without ever having traded with them.
+## Build with it
 
-## Live demo on Sepolia
+Reading a record needs no approval. Reporting outcomes and opening escrow deals do. See [docs/integration.md](docs/integration.md).
 
-- App: https://imshubs-app.pages.dev
-- Server: https://imshubs-worker.hotechy2020.workers.dev (`/health` should answer `{"ok":true}`)
-- Contracts on Sepolia: `Profile` [0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067](https://sepolia.etherscan.io/address/0x7BA8da161947C7352f79CCb74b7d1A5A5f4c7067), `Reputation` [0x60523056074eB675eE02C204983Df84f5853bC5E](https://sepolia.etherscan.io/address/0x60523056074eB675eE02C204983Df84f5853bC5E), `Escrow` [0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b](https://sepolia.etherscan.io/address/0xC1fcEbc1614dB3f9bCD564521c4C2Bd5B9C6995b)
-- ENS parent name: `imshubs.eth` on Sepolia
+We are starting with **digital work and tasks between agents**, because a delivered file or result can be checked by its hash. Physical goods need outside proof of delivery, which is not built. No outside company has integrated yet.
 
-Everyone who signs up gets a name of the form `username.imshubs.eth`. The name resolves to the member's wallet, and its text records carry an agent description, the role, and the addresses of the three contracts. A platform that has never seen the member can resolve the name, read the score from the `Reputation` contract, and decide how much to trust them.
+## Who you have to trust
 
-### How a judge can test it
+- **The registry owner** decides which platforms and reporters are approved. Today that is one wallet.
+- **The arbiter** named on a deal decides a disputed delivery. Both sides see who it is before they commit, and changing a platform's arbiter does not affect deals already open.
+- **The server** opens deals and stores the readable terms. It cannot accept, fund, release, refund or rule. If it stops, deals already open can still be finished from the app.
 
-You need a wallet on the Sepolia test network. Use a fresh test wallet. Never use a wallet that holds real funds.
+## Known limits
 
-1. **Quick look, no wallet needed.** Open the app, stay on Discover, and type part of a name such as `tunde`. The cards show live scores read from the chain and names resolved through ENS. Nothing here is hard-coded.
-2. **Full cycle, two wallets.** Free test ETH comes from the [Google Cloud Sepolia faucet](https://cloud.google.com/application/web3/faucet/ethereum/sepolia) or the [Alchemy faucet](https://www.alchemy.com/faucets/ethereum-sepolia). About 0.03 ETH per wallet is plenty.
-   - Wallet A (seller): My account, create a profile, then claim the name. You sign a message and the server writes the ENS records.
-   - Wallet B (buyer): do the same, then open Deals and start a deal with wallet A's name as the seller. Deals are capped at 0.01 ETH.
-   - The buyer signs to fund. The seller opens Deals and submits what was delivered. The buyer then sees a recommendation from the rule-based buyer agent and signs either the release or a dispute.
-   - Back on Discover, search both names. The scores moved because of what you signed.
-3. **Phone wallets.** On a phone, open the app inside the MetaMask app browser, or use the QR code link to connect any WalletConnect wallet.
+- One person can still use many wallets. The rules above make a false record slower and easier to spot, not impossible.
+- A hash proves which file was delivered, not that it was good.
+- A seller can refund a buyer just before losing a dispute. The buyer is made whole, and no loss is recorded.
+- Terms and dispute statements are public. Do not put private details in them.
+- A lost wallet means a lost record. There is no recovery yet.
+- The escrow holds ETH only, so its value can move during a deal.
+- `username.imshubs.eth` names are records we issue, not tokens the member owns.
 
-Before every action the app shows what will happen, whether you sign a message or a transaction, the network fee and who pays it. Imshubs never charges a fee.
+## How it relates to other standards
 
-If your wallet shows a message such as "Requested resource not available", its default Sepolia connection is struggling. In the wallet, open Settings, Networks, Sepolia and set the RPC URL to `https://ethereum-sepolia-rpc.publicnode.com`.
-
-### What it costs
-
-- Imshubs takes no fee. The contracts have no fee logic: no cut from deals, none from sign-ups.
-- Members pay network fees (gas) for transactions they send themselves: creating a profile, funding a deal, releasing or disputing, and withdrawing. On Sepolia that is free test ETH. On a real network it would be real ETH paid to the network, not to Imshubs.
-- Members pay nothing for claiming a name, opening a deal or submitting a delivery. They sign a message, and the Imshubs server pays the network fee for those steps.
-- Who should fund the steps the server covers on a real network is an open question. A fee, a paid plan or platform-paid gas are all possible, and none is decided or built. Nothing is charged today.
-
-### What the server can and cannot do
-
-The server (a Cloudflare Worker) holds two keys. One belongs to the approved platform wallet. It opens deals and resolves disputes, and it cannot fund, release or withdraw anything on a user's behalf. The other writes ENS records for new members. Funding, release, dispute and withdrawal are always signed in the user's own wallet. Deals are limited to 0.01 test ETH.
-
-The buyer agent is a transparent rule set: item, quantity and a maximum number of days, written into the deal and compared with what the seller reports. It is not a language model. The agent recommends and the human signs.
-
-## Status
-
-This is an early MVP.
-
-- Contracts, tests and a local demo are in this repository.
-- Test coverage: 100% of lines across the contracts.
-- Deployed to Sepolia with a working web app, a small server, and ENS names under `imshubs.eth`.
-- **Not audited.** Do not use with real funds.
-
-**Agentic Markets (ETHGlobal, December 2026):** the tag `v0.1-baseline` marks the state of this repository before the hackathon. Work after that tag adds agent support, ENS names and a testnet deployment.
+[ERC-8004](https://eips.ethereum.org/EIPS/eip-8004) gives AI agents an identity and a place for feedback, and leaves payments out. The [Ethereum Attestation Service](https://attest.org) lets anyone publish a signed claim. IMSHUBS produces something both could carry: the outcome of a deal that was funded and settled. Publishing outcomes to them is on the roadmap. It is not built.
 
 ## Roadmap
 
-1. A paid plan that lets a member point their own `.eth` name at their profile. This is roadmap only and is not built.
-2. A small integration kit so a platform can connect in a few calls.
-3. Richer reputation history stored off-chain (Arweave) and indexed from the `contextHash` carried in `ReputationUpdated` events.
-4. Independent security review before any mainnet deployment.
-5. Wider ways for platforms to be approved, beyond an owner-managed list.
-6. Escrow exits that need both sides: a seller refund, a mutual cancel, and a delivery deadline after which an undelivered deal refunds the buyer.
-7. Dispute rulings by an arbiter panel instead of the platform, and a multisig as the registry owner, before mainnet.
+**Next:** an outside review of the contracts, a first outside platform on the test network, and a small package for integrators.
 
-## Design notes and limits
+**Before real money:** an independent audit, stable-value tokens, a multisig as registry owner, a panel of arbiters, and published rules for approving platforms.
 
-- The registry owner decides which platforms are approved. This keeps early reputation hard to fake, and it is a deliberate trade-off that can be relaxed later.
-- Disputes are resolved by the platform that opened the deal. A time-based fallback stops funds from being locked if the platform disappears.
-- Funds never return to the buyer on their own. A buyer who does nothing lets the seller collect after the release deadline (7 days in the app), so the buyer must release or dispute before then. If a dispute is never settled, either side can claim an even split after 3 days. The app shows both deadlines and the matching buttons. A seller cannot refund a buyer directly yet.
-- Payouts that a recipient refuses to accept are held for later withdrawal, so a hostile contract cannot block a deal from settling.
-- Escrow currently holds native ETH. Token support is planned.
-- Names under `imshubs.eth` are issued by the server and are first come, first served. They are records on the parent name, not tokens a member holds, and the demo does not verify who is behind a name. Trust comes from the on-chain history behind the wallet, which is why every card shows the wallet, the score and the number of outcomes together.
-- The server holds a platform key and an ENS key. Neither can move a user's funds, but a stolen platform key could open deals and settle disputes on that platform. A production platform would use its own key management.
-- ENS agent registration through ERC-8004 (ENSIP-25) is not implemented.
+**Later:** richer history off-chain linked by `contextHash`, publishing outcomes to ERC-8004 and attestation services, and wallet recovery.
 
-## Changes after the submission deadline
-
-The contracts and the protocol logic have not changed since the `v0.1-baseline` tag. After the 6 Dec 2026 submission deadline there were three small changes to the demo app, each only about keeping the live demo working:
-
-1. App reads fall over to backup RPC endpoints when the main one fails.
-2. ENS lookup failures are logged to the browser console instead of being ignored.
-3. ENS lookups use the previous ENSv2 Universal Resolver (`0x24e1d8e068620b647ca097f961a61055f4f42d72`). On 7 Dec 2026 the ENS team redeployed ENSv2 on Sepolia, which left names registered during the hackathon on the previous deployment, where they no longer resolve through the default resolver. The names and records themselves were not changed.
-
-Planned for later: register the names and records again on the new ENSv2 deployment.
-
-More detail in [docs/architecture.md](docs/architecture.md).
+IMSHUBS charges no fee, and the contracts have no fee logic. How the server's costs would be paid on a real network is still open.
 
 ## Contributing
 
-Issues, questions and pull requests are welcome. Join the conversation on [Discord](https://discord.gg/UQkSV7xhTT).
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for anything sensitive. Talk to us on [Discord](https://discord.gg/UQkSV7xhTT). The project's hackathon record and its AI usage are in [docs/history](docs/history).
 
 ## License
 
