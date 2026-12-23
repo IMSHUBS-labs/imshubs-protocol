@@ -1,6 +1,7 @@
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
+import jury from "../../deployments/jury.json";
 import parameters from "../../deployments/parameters.json";
 import { canonicalDelivery, canonicalTerms } from "../../app/policy.js";
 import { DAY } from "../../app/rules.js";
@@ -22,7 +23,7 @@ export const newRef = () => ethers.hexlify(ethers.randomBytes(8));
 const RELEASE_WINDOW = 7 * DAY;
 
 /** Deploys the three contracts and connects the escrow to the registry. */
-export async function deployProtocol(owner: string) {
+export async function deployProtocol(owner: string, resolutionWindow = parameters.resolutionWindowSeconds) {
   const profile = await ethers.deployContract("Profile");
   await profile.waitForDeployment();
   const reputation = await ethers.deployContract("Reputation", [owner]);
@@ -31,11 +32,21 @@ export async function deployProtocol(owner: string) {
     await reputation.getAddress(),
     ethers.parseEther(parameters.minAmountEth),
     parameters.responseWindowSeconds,
-    parameters.resolutionWindowSeconds,
+    resolutionWindow,
   ]);
   await escrow.waitForDeployment();
   await (await reputation.setProtocolReporter(await escrow.getAddress(), true)).wait();
   return { profile, reputation, escrow };
+}
+
+/** Connects an escrow to a Kleros court. The settings are in deployments/jury.json. Kleros shows a
+ *  case only if `policyURI`, the rules jurors follow, is an IPFS address. */
+export async function deployJury(escrow: any, court: string, templates: string, courtChainId: string, policyURI = "") {
+  const courtSettings = ethers.AbiCoder.defaultAbiCoder().encode(["uint256", "uint256", "uint256"], [jury.courtId, jury.jurors, jury.disputeKit]);
+  const template = JSON.stringify({ ...jury.template, policyURI, arbitratorChainID: courtChainId, arbitratorAddress: court });
+  const arbiter = await ethers.deployContract("KlerosArbiter", [await escrow.getAddress(), court, courtSettings, templates, template]);
+  await arbiter.waitForDeployment();
+  return arbiter;
 }
 
 /** The deployed contracts on a live network, or fresh ones locally. */

@@ -47,6 +47,8 @@ While the contract holds the money (Funded, Delivered or Disputed), the buyer ca
 
 **Practice results** go to a second deployment of `Reputation`. The server's wallet can write there for both sample platforms. It has no reporting right on the real registry. A visitor's practice wallet signs to allow each result, and the server checks that signature. The contract does not check it.
 
+**A jury as the arbiter.** `contracts/arbitration/KlerosArbiter.sol` can be named as a platform's arbiter. It passes a Kleros jury's ruling to `Escrow`, which does not change. See [jury.md](jury.md).
+
 **If a part fails:**
 
 | Part | What the app does |

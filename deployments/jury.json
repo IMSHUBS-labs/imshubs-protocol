@@ -1,0 +1,26 @@
+{
+  "courtId": 8,
+  "jurors": 3,
+  "disputeKit": 1,
+  "resolutionWindowSeconds": 1209600,
+  "template": {
+    "title": "Imshubs deal dispute",
+    "description": "A buyer disputes a delivery on an Imshubs deal. The deal number, the agreed terms, the platform's policy and both sides' statements are given as evidence.",
+    "question": "Judging only by the agreed terms and the proof given, who should receive the payment?",
+    "answers": [
+      { "id": "0x1", "title": "Refund the buyer", "description": "The delivery does not meet the agreed terms, or the proof the terms ask for is missing." },
+      { "id": "0x2", "title": "Pay the seller", "description": "The delivery meets the agreed terms, with the proof they ask for." }
+    ],
+    "category": "Escrow",
+    "specification": "KIP88",
+    "version": "1.0"
+  },
+  "networks": {
+    "arbitrumSepolia": {
+      "chainId": "421614",
+      "court": "0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479",
+      "templates": "0xe763d31Cb096B4bc7294012B78FC7F148324ebcb",
+      "evidence": "0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397"
+    }
+  }
+}

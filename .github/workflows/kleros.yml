@@ -1,0 +1,20 @@
+name: Jury check
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["contracts/**", "deployments/**", "kleros-check/**", ".github/workflows/kleros.yml"]
+permissions:
+  contents: read
+jobs:
+  kleros:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kleros-check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm test

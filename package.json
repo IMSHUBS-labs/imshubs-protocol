@@ -13,6 +13,8 @@
     "ens:lookup": "ts-node scripts/ens/lookup.ts",
     "seed:sepolia": "hardhat run scripts/seed.ts --network sepolia",
     "approve-platform:sepolia": "hardhat run scripts/approve-platform.ts --network sepolia",
+    "jury:practice": "hardhat run scripts/practice-court.ts",
+    "jury:arbitrum-sepolia": "hardhat run scripts/deploy-jury.ts --network arbitrumSepolia",
     "practice:sepolia": "hardhat run scripts/practice.ts --network sepolia",
     "app:config": "ts-node scripts/write-config.ts",
     "agents": "hardhat run scripts/agents/run.ts",

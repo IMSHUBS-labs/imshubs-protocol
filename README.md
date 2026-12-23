@@ -91,6 +91,7 @@ We are starting with **digital work and tasks between agents**, because a delive
 - A seller can refund a buyer just before losing a dispute. The buyer is made whole, and no loss is recorded.
 - Terms and dispute statements are public. Do not put private details in them.
 - A lost wallet means a lost record. There is no recovery yet.
+- Disputes on the test network are ruled by one named arbiter. A Kleros jury works in local tests (see [docs/jury.md](docs/jury.md)) and has not run on a public network.
 - An approved reporter can write to a record without that person's permission. Escrow deals are different: both sides agree first.
 - The escrow holds ETH only, so its value can move during a deal.
 - `username.imshubs.eth` names are records we issue, not tokens the member owns.
