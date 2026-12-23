@@ -6,7 +6,7 @@ import { deployJury, deployProtocol, startDeal, newRef } from "./lib/protocol";
 // Practice for the jury: five disputes on a local chain, with a stand-in court where we give the
 // rulings. Prints what each side gets. Run: npm run jury:practice
 
-const AMOUNT = ethers.parseEther("0.01"), FEE = ethers.parseEther("0.00003");
+const AMOUNT = ethers.parseEther("0.01"), FEE = ethers.parseEther("0.00081");
 const eth = (wei: bigint) => `${ethers.formatEther(wei)} ETH`;
 const RULINGS = ["no decision", "refund the buyer", "pay the seller"];
 

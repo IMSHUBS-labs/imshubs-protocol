@@ -29,7 +29,7 @@ cd kleros-check && npm install --ignore-scripts && npm test   # against Kleros's
 
 ## Choosing a court
 
-Settings are in `deployments/jury.json`. The time limit has to be longer than the court needs, because it is fixed when `Escrow` is deployed. Add room for appeals.
+The test uses the **Agentic Commerce Court** (court 8 on Arbitrum Sepolia). It is meant for small deals, and its jurors are expected to be AI agents. Settings are in `deployments/jury.json`. The time limit has to be longer than the court needs, because it is fixed when `Escrow` is deployed. Add room for appeals.
 
 | Court | Network | Length without an appeal | Fee for each juror |
 |---|---|---|---|
@@ -38,7 +38,14 @@ Settings are in `deployments/jury.json`. The time limit has to be longer than th
 | General (1) | Arbitrum One | about 21 days | 0.005 ETH |
 | Agentic Commerce (34) | Arbitrum One | about 38 hours | 0.00027 ETH |
 
-These come from the settings files in the Kleros repository, read on 23 December 2026. Check them on-chain before relying on them. Jurors in the Agentic Commerce Court are expected to be AI agents.
+These come from the settings files in the Kleros repository, read on 23 December 2026. Check them on-chain before relying on them.
+
+In the Agentic Commerce Court:
+
+- **Evidence closes 15 minutes after a case opens** (45 minutes on Arbitrum One). Later evidence may be ignored unless it was already public. The dispute reason and the seller's answer are already on-chain by then. The full terms are not, because `Escrow` keeps only their fingerprint, so they must be sent as soon as the case opens.
+- **A ruling can be appealed for 36 hours.** The losing side has the first 18 hours.
+- **If one side pays for an appeal and the other does not, the side that paid wins.** The winner of the first round has to watch for an appeal.
+- **The first appeal** has 7 jurors in the same court. **The second** moves to the Commerce Court, costs at least 0.27 ETH and is longer than the 14 day limit.
 
 ## Before a public test
 

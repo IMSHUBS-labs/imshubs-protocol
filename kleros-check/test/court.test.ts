@@ -5,9 +5,11 @@ import jury from "../../deployments/jury.json";
 import parameters from "../../deployments/parameters.json";
 
 // Runs the Imshubs connector against Kleros's own contracts (KlerosCore, SortitionModule,
-// DisputeKitClassic), using the timing and fee their settings file gives for the test General Court.
-const HOUR = 3600, STAGE = 12 * HOUR, DAY = 24 * HOUR;
-const FEE_PER_JUROR = 10n ** 13n, MIN_STAKE = ethers.parseEther("150"), AMOUNT = ethers.parseEther("1");
+// DisputeKitClassic). The courts copy Kleros's settings file for its test network, including the
+// Agentic Commerce Court (8) inside the Commerce Court (7), whose jurors are expected to be AI agents.
+const MINUTE = 60, HOUR = 3600, DAY = 24 * HOUR;
+const FEE_PER_JUROR = ethers.parseEther("0.00027"), MIN_STAKE = ethers.parseEther("11000"), AMOUNT = ethers.parseEther("1");
+const TIMES = { evidence: 15 * MINUTE, commit: 45 * MINUTE, vote: 30 * MINUTE, appeal: 36 * HOUR };
 const VOTES = { None: 0n, RefundBuyer: 1n, PaySeller: 2n };
 const Period = { evidence: 0n, commit: 1n, vote: 2n, appeal: 3n, execution: 4n };
 
@@ -30,13 +32,16 @@ async function setup() {
   const coreAddress = ethers.getCreateAddress({ from: owner.address, nonce: nonce + 3 }); // logic, proxy, logic, proxy
   const sortition = await proxied("SortitionModule", [owner.address, coreAddress, 30 * 60, 30 * 60, await rng.getAddress(), ethers.MaxUint256, ethers.MaxUint256]);
   const core = await proxied("KlerosCore", [owner.address, owner.address, await pnk.getAddress(), ethers.ZeroAddress, await kit.getAddress(), true,
-    [MIN_STAKE, 5000, FEE_PER_JUROR, 511], [STAGE, STAGE, STAGE, STAGE], ethers.toBeHex(5), await sortition.getAddress(), ethers.ZeroAddress, ethers.ZeroAddress, ethers.ZeroAddress]);
+    [ethers.parseEther("150"), 5000, 10n ** 13n, 511], [12 * HOUR, 12 * HOUR, 12 * HOUR, 12 * HOUR], ethers.toBeHex(5), await sortition.getAddress(), ethers.ZeroAddress, ethers.ZeroAddress, ethers.ZeroAddress]);
   expect(await core.getAddress()).to.equal(coreAddress);
   await kit.changeCore(coreAddress);
+  const court = (parent: number, fee: bigint, jump: number, times: number[]) => core.createCourt(parent, true, MIN_STAKE, 170, fee, jump, times, ethers.toBeHex(5), [1], ethers.ZeroAddress);
+  for (let id = 2; id <= 7; id++) await court(1, ethers.parseEther("0.018"), 31, [78 * HOUR, 162 * HOUR, 162 * HOUR, 108 * HOUR]); // 7 is the Commerce Court
+  await court(7, FEE_PER_JUROR, 7, Object.values(TIMES));
   for (const j of jurors) {
-    await pnk.transfer(j.address, ethers.parseEther("5000"));
+    await pnk.transfer(j.address, ethers.parseEther("50000"));
     await pnk.connect(j).approve(coreAddress, ethers.MaxUint256);
-    await core.connect(j).setStake(1, ethers.parseEther("1000"));
+    await core.connect(j).setStake(jury.courtId, ethers.parseEther("40000"));
   }
   // ---- Imshubs
   const reputation = await ethers.deployContract("Reputation", [owner.address]);
@@ -71,7 +76,7 @@ async function draw(s: Setup, round: number) {
 async function hearing(s: Setup, round: number, choose: (seat: number) => bigint) {
   const drawn = await draw(s, round);
   const seats = [...new Set(drawn)].map((address) => ({ juror: s.jurors.find((j) => j.address === address)!, ids: drawn.flatMap((a, i) => (a === address ? [i] : [])) }));
-  if (round === 0) await time.increase(STAGE);
+  if (round === 0) await time.increase(TIMES.evidence);
   await s.core.passPeriod(0);
   expect((await s.core.disputes(0)).period).to.equal(Period.commit);
   const plan = seats.flatMap(({ juror, ids }) => ids.map((id) => ({ juror, id, vote: choose(id), salt: BigInt(id + 100) })));
@@ -88,6 +93,7 @@ describe("Imshubs with the Kleros V2 court contracts", () => {
     const s = await setup();
     expect(await s.arbiter.courtFee()).to.equal(FEE_PER_JUROR * BigInt(jury.jurors));
     await expect(s.arbiter.connect(s.buyer).openCase(1, { value: AMOUNT })).to.changeEtherBalances([s.buyer, s.core], [-FEE_PER_JUROR * 3n, FEE_PER_JUROR * 3n]);
+    expect((await s.core.disputes(0)).courtID).to.equal(jury.courtId);
     expect((await s.core.disputes(0)).arbitrated).to.equal(await s.arbiter.getAddress());
     await expect(s.evidence.connect(s.seller).submitEvidence(0, JSON.stringify({ name: "The agreed terms", description: "Red logo, SVG and PNG" }))).to.emit(s.evidence, "Evidence");
   });
@@ -108,7 +114,7 @@ describe("Imshubs with the Kleros V2 court contracts", () => {
     const from = await time.latest();
     expect(await hearing(s, 0, (seat) => (seat === 0 ? VOTES.PaySeller : VOTES.RefundBuyer))).to.equal(3);
     await expect(s.core.connect(s.seller).executeRuling(0)).to.be.reverted; // appeals are still open
-    await time.increase(STAGE);
+    await time.increase(TIMES.appeal);
     await s.core.passPeriod(0);
     await expect(s.core.connect(s.stranger).executeRuling(0)).to.changeEtherBalances([s.buyer, s.seller], [AMOUNT, 0n]);
     console.log(`      from opening to ruling: ${(((await time.latest()) - from) / HOUR).toFixed(1)} hours of court time (votes cast at once)`);
@@ -128,16 +134,42 @@ describe("Imshubs with the Kleros V2 court contracts", () => {
     const second = await hearing(s, 1, () => VOTES.PaySeller);
     console.log(`      jurors: ${first}, then ${second}`);
     expect(second).to.be.greaterThan(first);
-    await time.increase(STAGE);
+    await time.increase(TIMES.appeal);
     await s.core.passPeriod(0);
     await expect(s.core.executeRuling(0)).to.changeEtherBalances([s.buyer, s.seller], [0n, AMOUNT]);
+  });
+
+  it("an appeal only one side pays for is won by that side", async () => {
+    const s = await setup();
+    await s.arbiter.connect(s.buyer).openCase(1, { value: await s.arbiter.courtFee() });
+    await hearing(s, 0, () => VOTES.RefundBuyer);
+    const before = await ethers.provider.getBalance(s.seller);
+    await s.kit.connect(s.seller).fundAppeal(0, VOTES.PaySeller, { value: AMOUNT });
+    console.log(`      the losing side paid ${ethers.formatEther(before - (await ethers.provider.getBalance(s.seller)))} ETH, network fee included`);
+    await time.increase(TIMES.appeal);
+    await s.core.passPeriod(0);
+    await expect(s.core.executeRuling(0)).to.changeEtherBalances([s.buyer, s.seller], [0n, AMOUNT]);
+  });
+
+  it("a second appeal moves to the Commerce Court, which is too slow for the 14 day limit", async () => {
+    const s = await setup();
+    await s.arbiter.connect(s.buyer).openCase(1, { value: await s.arbiter.courtFee() });
+    for (const [round, vote] of [[0, VOTES.RefundBuyer], [1, VOTES.PaySeller]] as const) {
+      await hearing(s, round, () => vote);
+      expect((await s.core.disputes(0)).courtID).to.equal(jury.courtId);
+      console.log(`      court fee for appeal ${round + 1}: ${ethers.formatEther(await s.core.appealCost(0))} ETH`);
+      await s.kit.connect(s.seller).fundAppeal(0, VOTES.PaySeller, { value: AMOUNT });
+      await s.kit.connect(s.buyer).fundAppeal(0, VOTES.RefundBuyer, { value: AMOUNT });
+    }
+    expect((await s.core.disputes(0)).courtID).to.equal(7);
+    expect((162 + 162 + 108) * HOUR).to.be.greaterThan(jury.resolutionWindowSeconds);
   });
 
   it("jurors who refuse to decide leave the money for an even split", async () => {
     const s = await setup();
     await s.arbiter.connect(s.seller).openCase(1, { value: await s.arbiter.courtFee() });
     await hearing(s, 0, () => VOTES.None);
-    await time.increase(STAGE);
+    await time.increase(TIMES.appeal);
     await s.core.passPeriod(0);
     await expect(s.core.executeRuling(0)).to.changeEtherBalances([s.buyer, s.seller], [0n, 0n]);
     await time.increaseTo((await s.escrow.getDeal(1)).deadline + 1n);
@@ -149,7 +181,7 @@ describe("Imshubs with the Kleros V2 court contracts", () => {
     await s.arbiter.connect(s.buyer).openCase(1, { value: await s.arbiter.courtFee() });
     const from = await time.latest();
     await draw(s, 0);
-    for (let i = 0; i < 4; i++) { await time.increase(STAGE); await s.core.passPeriod(0); }
+    for (const length of Object.values(TIMES)) { await time.increase(length); await s.core.passPeriod(0); }
     await s.core.executeRuling(0);
     const spent = (await time.latest()) - from;
     console.log(`      full length without an appeal: ${(spent / HOUR).toFixed(1)} hours`);
@@ -160,7 +192,7 @@ describe("Imshubs with the Kleros V2 court contracts", () => {
     const s = await setup();
     await s.arbiter.connect(s.buyer).openCase(1, { value: await s.arbiter.courtFee() });
     await hearing(s, 0, () => VOTES.RefundBuyer);
-    await time.increase(STAGE);
+    await time.increase(TIMES.appeal);
     await s.core.passPeriod(0);
     let snap = await ethers.provider.send("evm_snapshot", []), failed = 0, settled = 0;
     for (let gas = 60_000; gas <= 700_000; gas += 5_000) {
