@@ -5,6 +5,8 @@ node_modules/
 artifacts/
 cache/
 typechain-types/
+kleros-check/contracts/imshubs/
+kleros-check/package-lock.json
 coverage/
 coverage.json
 .DS_Store

@@ -1,0 +1,17 @@
+{
+  "name": "kleros-check",
+  "private": true,
+  "description": "Runs the Imshubs jury connector against Kleros's own contracts, on a local chain.",
+  "scripts": {
+    "prepare-contracts": "node -e \"require('fs').cpSync('../contracts','contracts/imshubs',{recursive:true})\"",
+    "test": "npm run -s prepare-contracts && hardhat test && node case-page.mjs"
+  },
+  "devDependencies": {
+    "@kleros/kleros-sdk": "2.4.0",
+    "@kleros/kleros-v2-contracts": "2.0.0-rc.2",
+    "@nomicfoundation/hardhat-toolbox": "5.0.0",
+    "hardhat": "2.30.0",
+    "ts-node": "10.9.2",
+    "typescript": "5.5.4"
+  }
+}

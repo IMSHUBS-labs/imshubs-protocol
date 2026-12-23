@@ -16,6 +16,7 @@
     "app/app.js",
     "node_modules",
     "dist",
-    "worker"
+    "worker",
+    "kleros-check"
   ]
 }
