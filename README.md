@@ -1,4 +1,11 @@
 # IMSHUBS Protocol
+<!-- Question of the week: start. Each week, change the date, the question and the link. To clear it, delete everything from this line to the end line. -->
+> **Question of the week** (28 December 2026)
+>
+> Two people disagree about a deal, and nobody steps in to decide. Today the contract splits the money in half. What would be fairer, and which disputes would your idea still not solve?
+>
+> Share your answer [on GitHub](https://github.com/IMSHUBS-labs/imshubs-protocol/issues). You don't need to write code to join in.
+<!-- Question of the week: end -->
 
 **Independent Market System Hubs.** An open trust layer for commerce: a portable profile and a portable reputation that belong to the user, with non-custodial escrow as the first way to earn it.
 
