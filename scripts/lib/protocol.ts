@@ -41,13 +41,19 @@ export async function deployProtocol(owner: string, resolutionWindow = parameter
 
 /** Connects an escrow to a Kleros court. The settings are in deployments/jury.json. Kleros shows a
  *  case only if `policyURI`, the rules jurors follow, is an IPFS address. */
-export async function deployJury(escrow: any, court: string, templates: string, courtChainId: string, policyURI = "") {
+export async function deployJury(escrow: any, kleros: { chainId: string; court: string; evidence: string; templates: string }, policyURI = "") {
   const courtSettings = ethers.AbiCoder.defaultAbiCoder().encode(["uint256", "uint256", "uint256"], [jury.courtId, jury.jurors, jury.disputeKit]);
-  const template = JSON.stringify({ ...jury.template, policyURI, arbitratorChainID: courtChainId, arbitratorAddress: court });
-  const arbiter = await ethers.deployContract("KlerosArbiter", [await escrow.getAddress(), court, courtSettings, templates, template]);
+  const template = JSON.stringify({ ...jury.template, policyURI, arbitratorChainID: kleros.chainId, arbitratorAddress: kleros.court });
+  const arbiter = await ethers.deployContract("KlerosArbiter", [await escrow.getAddress(), kleros.court, courtSettings, kleros.evidence, kleros.templates, template]);
   await arbiter.waitForDeployment();
   return arbiter;
 }
+
+/** The practice court plays all three Kleros parts: court, evidence and question. */
+export const practiceKleros = async (court: any) => {
+  const address = await court.getAddress();
+  return { chainId: "31337", court: address, evidence: address, templates: address };
+};
 
 /** The deployed contracts on a live network, or fresh ones locally. */
 export async function useProtocol(owner: string) {

@@ -3,7 +3,7 @@ import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-toolbox/network-helpers";
 
 import jury from "../deployments/jury.json";
-import { deployJury, deployProtocol } from "../scripts/lib/protocol";
+import { deployJury, deployProtocol, practiceKleros } from "../scripts/lib/protocol";
 import { AMOUNT, DELIVERY, DELIVERY_WINDOW, HOUR, RELEASE_WINDOW, RESPONSE_WINDOW, State, TERMS } from "./helpers/setup";
 
 // The connector between Escrow and a Kleros jury, tried on a practice court where we give the
@@ -15,7 +15,7 @@ async function deploy() {
   const [owner, platform, buyer, seller, stranger, otherPlatform, person] = await ethers.getSigners();
   const { reputation, escrow } = await deployProtocol(owner.address, jury.resolutionWindowSeconds);
   const court = await ethers.deployContract("PracticeCourt", [FEE]);
-  const arbiter = await deployJury(escrow, await court.getAddress(), await court.getAddress(), "31337");
+  const arbiter = await deployJury(escrow, await practiceKleros(court));
   await reputation.approvePlatform(platform.address, "Jury platform", await arbiter.getAddress());
   await reputation.approvePlatform(otherPlatform.address, "Other platform", person.address);
 
@@ -38,7 +38,7 @@ async function answered() {
 }
 async function opened() {
   const base = await answered();
-  await base.arbiter.connect(base.buyer).openCase(base.id, { value: FEE });
+  await base.arbiter.connect(base.buyer).openCase(base.id, "", { value: FEE });
   const finish = async (ruling: number) => { await base.court.vote(0, ruling); await base.court.closeAppeals(0); return base.court.connect(base.stranger).executeRuling(0); };
   return { ...base, finish };
 }
@@ -52,12 +52,38 @@ describe("Jury", () => {
       expect(shown.answers.map((a: any) => BigInt(a.id))).to.deep.equal([await arbiter.REFUND_BUYER(), await arbiter.PAY_SELLER()]);
     });
 
+    it("carries out a ruling only once it is final, and only once", async () => {
+      const { arbiter, court, buyer, seller, escrow, id, stranger } = await loadFixture(opened);
+      const carryOut = () => arbiter.connect(stranger).carryOutRuling(id);
+      await expect(carryOut()).to.be.revertedWithCustomError(court, "NotExecutionPeriod");
+      await expect(arbiter.carryOutRuling(id + 1n)).to.be.revertedWithCustomError(arbiter, "UnknownCase");
+      await court.vote(0, Ruling.PaySeller);
+      await court.closeAppeals(0);
+      await expect(carryOut()).to.changeEtherBalances([buyer, seller], [0n, AMOUNT]);
+      expect((await escrow.getDeal(id)).state).to.equal(State.Resolved);
+      await expect(carryOut()).to.be.revertedWithCustomError(arbiter, "AlreadyRuled");
+    });
+
+    it("sends the evidence in the same transaction, and nothing if the case cannot open", async () => {
+      const { arbiter, court, buyer, seller, id } = await loadFixture(answered);
+      await expect(arbiter.connect(buyer).openCase(id, "the terms", { value: 0 })).to.be.revertedWithCustomError(arbiter, "FeeTooLow");
+      expect(await court.queryFilter(court.filters.Evidence())).to.have.length(0);
+      const tx = await arbiter.connect(seller).openCase(id, "the terms", { value: FEE });
+      await expect(tx).to.emit(court, "Evidence").withArgs(0, await arbiter.getAddress(), "the terms");
+      await expect(tx).to.emit(arbiter, "CaseOpened").withArgs(id, 0, seller.address, FEE);
+    });
+
+    it("opens without evidence too, and then sends none", async () => {
+      const { arbiter, court, buyer, id } = await loadFixture(answered);
+      await expect(arbiter.connect(buyer).openCase(id, "", { value: FEE })).to.emit(arbiter, "CaseOpened").and.to.not.emit(court, "Evidence");
+    });
+
     it("either side can pay the fee and open it, and gets the change back", async () => {
       const { arbiter, court, buyer, seller, id, upToDispute, escrow } = await loadFixture(answered);
-      await expect(arbiter.connect(buyer).openCase(id, { value: FEE * 5n })).to.changeEtherBalances([buyer, court, arbiter], [-FEE, FEE, 0n]);
+      await expect(arbiter.connect(buyer).openCase(id, "", { value: FEE * 5n })).to.changeEtherBalances([buyer, court, arbiter], [-FEE, FEE, 0n]);
       const second = await upToDispute();
       await escrow.connect(seller).answerDispute(second, "");
-      await expect(arbiter.connect(seller).openCase(second, { value: FEE })).to.emit(arbiter, "CaseOpened").withArgs(second, 1, seller.address, FEE)
+      await expect(arbiter.connect(seller).openCase(second, "", { value: FEE })).to.emit(arbiter, "CaseOpened").withArgs(second, 1, seller.address, FEE)
         .and.to.emit(arbiter, "DisputeRequest").withArgs(await court.getAddress(), 1, await arbiter.templateId());
       expect(await arbiter.escrowOf(1)).to.equal(second);
     });
@@ -65,21 +91,21 @@ describe("Jury", () => {
     it("waits for the seller's answer, or for their time to answer to end", async () => {
       const { arbiter, buyer, upToDispute } = await loadFixture(deploy);
       const id = await upToDispute();
-      await expect(arbiter.connect(buyer).openCase(id, { value: FEE })).to.be.revertedWithCustomError(arbiter, "AwaitingAnswer");
+      await expect(arbiter.connect(buyer).openCase(id, "", { value: FEE })).to.be.revertedWithCustomError(arbiter, "AwaitingAnswer");
       await time.increase(RESPONSE_WINDOW + 1);
-      await expect(arbiter.connect(buyer).openCase(id, { value: FEE })).to.emit(arbiter, "CaseOpened");
+      await expect(arbiter.connect(buyer).openCase(id, "", { value: FEE })).to.emit(arbiter, "CaseOpened");
     });
 
     it("refuses strangers, low fees, second cases, other arbiters' deals and late cases", async () => {
       const { arbiter, escrow, court, buyer, seller, stranger, otherPlatform, upToDispute, id } = await loadFixture(answered);
-      const open = (by: any, deal: bigint, value = FEE) => expect(arbiter.connect(by).openCase(deal, { value })).to.be;
+      const open = (by: any, deal: bigint, value = FEE) => expect(arbiter.connect(by).openCase(deal, "", { value })).to.be;
       await open(stranger, id).revertedWithCustomError(arbiter, "NotParty");
       await open(buyer, id, FEE - 1n).revertedWithCustomError(arbiter, "FeeTooLow").withArgs(FEE);
       const other = await upToDispute(otherPlatform);
       await escrow.connect(seller).answerDispute(other, "");
       await open(buyer, other).revertedWithCustomError(arbiter, "NotThisArbiter");
       await open(buyer, 99n).revertedWithCustomError(escrow, "UnknownEscrow");
-      await arbiter.connect(buyer).openCase(id, { value: FEE });
+      await arbiter.connect(buyer).openCase(id, "", { value: FEE });
       await open(seller, id).revertedWithCustomError(arbiter, "CaseAlreadyOpen");
 
       const late = await upToDispute();

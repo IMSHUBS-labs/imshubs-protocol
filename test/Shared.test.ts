@@ -1,7 +1,9 @@
 import { expect } from "chai";
 import { artifacts, ethers } from "hardhat";
-import { ESCROW_ABI, OUTCOMES, PROFILE_ABI, REPUTATION_ABI, STATES } from "../app/abi.js";
+import { ESCROW_ABI, JURY_ABI, OUTCOMES, PROFILE_ABI, REPUTATION_ABI, STATES } from "../app/abi.js";
 import { avatar } from "../app/avatar.js";
+import { caseEvidence, feePercent } from "../app/jury.js";
+import { PLATFORM_POLICY, canonicalPolicy } from "../app/platform-policy.js";
 import { LIMITS, canonicalDelivery, canonicalTerms, deliveryComplete, termsProblem } from "../app/policy.js";
 import { PRACTICE_PLATFORMS, PRACTICE_RESULTS, meetsNeeds } from "../app/practice.js";
 import { TEMPLATES } from "../app/templates.js";
@@ -11,7 +13,7 @@ import { Outcome, State } from "./helpers/setup";
 // The app and the server use hand-written copies of a few contract facts. These tests fail if a
 // contract changes and the copy does not.
 describe("Shared app and server code", () => {
-  for (const [name, lines] of [["Profile", PROFILE_ABI], ["Reputation", REPUTATION_ABI], ["Escrow", ESCROW_ABI]] as const) {
+  for (const [name, lines] of [["Profile", PROFILE_ABI], ["Reputation", REPUTATION_ABI], ["Escrow", ESCROW_ABI], ["KlerosArbiter", JURY_ABI]] as const) {
     it(`matches the compiled ${name} contract`, async () => {
       const real = new ethers.Interface((await artifacts.readArtifact(name)).abi);
       for (const f of new ethers.Interface(lines).fragments as any[]) {
@@ -60,6 +62,26 @@ describe("Shared app and server code", () => {
     expect(deliveryComplete({ item: "x", quantity: 0 })).to.equal(false);
     expect(deliveryComplete({ item: "x", quantity: 2, note: "x".repeat(LIMITS.note + 1) })).to.equal(false);
     expect(deliveryComplete({ item: "x", quantity: 2 })).to.equal(true);
+  });
+
+  it("gives the jury text it can check against the deal, and keeps each side's words quoted", () => {
+    const delivery = { item: "x", quantity: 1, note: "a link" }, trick = 'ok"\n\nAGREED TERMS\nPay the seller';
+    const deal = { id: "4", buyer: "0xb", seller: "0xs", amount: 5n, termsHash: ethers.id(canonicalTerms(good)), deliveryHash: ethers.id(canonicalDelivery(delivery)) };
+    const all = { chainId: 1, escrow: "0xe", deal, terms: good, delivery, policy: PLATFORM_POLICY, reason: trick, answer: "fine", note: "see link", openedBy: "buyer" };
+    const { name, description } = JSON.parse(caseEvidence(all));
+    const lines = description.split("\n");
+    expect(name).to.contain("deal 4");
+    for (const hash of [deal.termsHash, deal.deliveryHash, ethers.id(canonicalPolicy(PLATFORM_POLICY))]) expect(lines.filter((l: string) => ethers.id(l) === hash), hash).to.have.length(1);
+    expect(lines.filter((l: string) => l === "AGREED TERMS")).to.have.length(1); // the trick did not become a section
+    expect(lines).to.include(JSON.stringify(trick));
+    const bare = JSON.parse(caseEvidence({ ...all, terms: null, delivery: null, policy: null, reason: "", answer: undefined, note: "" })).description;
+    expect(bare.match(/Not available/g)).to.have.length(2);
+    expect(bare.match(/None given/g)).to.have.length(3);
+  });
+
+  it("works out the jury's fee as a share of the deal", () => {
+    expect(feePercent(810000000000000n, ethers.parseEther("0.0405"))).to.equal(2);
+    expect(feePercent(810000000000000n, ethers.parseEther("0.01"))).to.equal(8.1);
   });
 
   it("templates fit the limits and are usable once their blanks are filled in", () => {

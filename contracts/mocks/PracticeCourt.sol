@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {IKlerosArbitrable, IKlerosCourt, IKlerosTemplates} from "../arbitration/IKleros.sol";
+import {IKlerosArbitrable, IKlerosCourt, IKlerosEvidence, IKlerosTemplates} from "../arbitration/IKleros.sol";
 
 /// @dev A stand-in for the Kleros court where the owner gives the rulings. It follows the rules of
 ///      KlerosCore that matter to a connector: the fee is checked, disputes are numbered from 0, a
 ///      ruling can change on appeal until it is final, anyone can execute a final ruling, and a
 ///      failed execution can be tried again. For tests and practice only.
-contract PracticeCourt is IKlerosCourt, IKlerosTemplates {
+contract PracticeCourt is IKlerosCourt, IKlerosEvidence, IKlerosTemplates {
     struct Dispute {
         IKlerosArbitrable arbitrable;
         uint256 choices;
@@ -22,6 +22,7 @@ contract PracticeCourt is IKlerosCourt, IKlerosTemplates {
     string[] public templates;
 
     event DisputeCreation(uint256 indexed disputeId, IKlerosArbitrable indexed arbitrable);
+    event Evidence(uint256 indexed disputeId, address indexed party, string evidence);
     event Voted(uint256 indexed disputeId, uint256 ruling);
 
     error OwnerOnly();
@@ -45,6 +46,10 @@ contract PracticeCourt is IKlerosCourt, IKlerosTemplates {
     function setDisputeTemplate(string memory, string memory data, string memory) external returns (uint256) {
         templates.push(data);
         return templates.length - 1;
+    }
+
+    function submitEvidence(uint256 disputeId, string calldata evidence) external {
+        emit Evidence(disputeId, msg.sender, evidence);
     }
 
     function arbitrationCost(bytes calldata) public view returns (uint256) {

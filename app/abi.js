@@ -75,3 +75,21 @@ export const ESCROW_ABI = [
   "error InvalidWinner()",
   "error NothingToWithdraw()",
 ];
+
+// contracts/arbitration/KlerosArbiter.sol, for platforms whose arbiter is a jury.
+export const JURY_ABI = [
+  "function openCase(uint256 escrowId, string evidence) payable returns (uint256)",
+  "function carryOutRuling(uint256 escrowId)",
+  "function courtFee() view returns (uint256)",
+  "function courtSettings() view returns (bytes)",
+  "function getCase(uint256 escrowId) view returns ((uint256 disputeId, address openedBy, bool ruled, uint8 ruling))",
+  "error NotThisArbiter()",
+  "error NotDisputed()",
+  "error NotParty()",
+  "error AwaitingAnswer()",
+  "error ArbiterTimeOver()",
+  "error CaseAlreadyOpen()",
+  "error FeeTooLow(uint256 needed)",
+  "error AlreadyRuled()",
+  "error RulingNotCarriedOut()",
+];

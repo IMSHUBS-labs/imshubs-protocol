@@ -2,10 +2,12 @@
 pragma solidity ^0.8.24;
 
 // The parts of the Kleros V2 interfaces the connector uses. Signatures match
-// IArbitratorV2, IArbitrableV2 and IDisputeTemplateRegistry in @kleros/kleros-v2-contracts.
+// IArbitratorV2, IArbitrableV2, IDisputeTemplateRegistry and EvidenceModule in @kleros/kleros-v2-contracts.
 
 interface IKlerosCourt {
     function createDispute(uint256 choices, bytes calldata extraData) external payable returns (uint256 disputeId);
+
+    function executeRuling(uint256 disputeId) external;
 
     function arbitrationCost(bytes calldata extraData) external view returns (uint256 cost);
 }
@@ -16,6 +18,10 @@ interface IKlerosTemplates {
         string memory data,
         string memory dataMappings
     ) external returns (uint256 templateId);
+}
+
+interface IKlerosEvidence {
+    function submitEvidence(uint256 disputeId, string calldata evidence) external;
 }
 
 interface IKlerosArbitrable {

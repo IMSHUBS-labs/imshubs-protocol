@@ -9,6 +9,13 @@ const REASONS = {
   DeadlinePassed: "The time for this step has ended.",
   DeadlineNotReached: "It is too early for this step.",
   AwaitingResponse: "The seller still has time to answer.",
+  AwaitingAnswer: "The seller still has time to answer.",
+  ArbiterTimeOver: "The time to rule on this deal has ended.",
+  NotDisputed: "This deal is no longer in dispute. Refresh to see where it is now.",
+  CaseAlreadyOpen: "This deal is already with the jury.",
+  AlreadyRuled: "This ruling has already been carried out. Refresh to see the result.",
+  RulingNotCarriedOut: "The ruling did not go through. Nothing was lost. Try again.",
+  FeeTooLow: "The court's fee has just gone up. Nothing was sent. Try again to see the new fee.",
   UsernameTaken: "That username is already taken. Try another one.",
   ProfileAlreadyExists: "This wallet already has a profile.",
 };
