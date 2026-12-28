@@ -1,9 +1,10 @@
 import {
   createWalletClient, custom, parseAbi, parseEther, formatEther, isAddress, getAddress, keccak256, toBytes, toHex, sepolia, normalize,
 } from "./vendor/viem.js";
-import { ESCROW_ABI, PROFILE_ABI, STATES } from "./abi.js";
+import { ESCROW_ABI, JURY_ABI, PROFILE_ABI, STATES } from "./abi.js";
 import { eventOf, openChain } from "./chain.js";
 import { LIMITS, canonicalDelivery, canonicalTerms, evaluateDelivery, termsProblem } from "./policy.js";
+import { ADVISED_FEE_PERCENT, caseEvidence, feePercent } from "./jury.js";
 import { REQUEST_LIFETIME_SECONDS, claimMessage, dealMessage } from "./messages.js";
 import { contractReason } from "./errors.js";
 import { PLATFORM_POLICY, canonicalPolicy } from "./platform-policy.js";
@@ -15,11 +16,15 @@ const cfg = await (await fetch("config.json", { cache: "no-store" })).json();
 const $ = (id) => document.getElementById(id);
 const eth = (wei) => `${Number(formatEther(BigInt(wei))).toLocaleString(undefined, { maximumFractionDigits: 6 })} ETH`;
 
-const profileAbi = parseAbi(PROFILE_ABI), escrowAbi = parseAbi(ESCROW_ABI);
+const profileAbi = parseAbi(PROFILE_ABI), escrowAbi = parseAbi(ESCROW_ABI), juryAbi = parseAbi(JURY_ABI);
 const { pub, findLogs, openRegistry } = openChain(cfg);
 const { read: readReputation, standing: readStanding, history } = openRegistry(cfg.reputation);
 const readEscrow = (functionName, args = []) => pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName, args });
 const readProfile = (functionName, args) => pub.readContract({ address: cfg.profile, abi: profileAbi, functionName, args });
+// Set only where a platform's arbiter is a jury (see docs/jury.md).
+const juryAddress = cfg.jury ? getAddress(cfg.jury) : null;
+const readJury = (functionName, args = []) => pub.readContract({ address: juryAddress, abi: juryAbi, functionName, args });
+const jurorCount = juryAddress ? readJury("courtSettings").then((s) => Number(BigInt(`0x${s.slice(66, 130)}`))).catch(() => null) : null; // the second number in the settings
 let provider = null, wallet = null, account = null, myName = null;
 
 // ---------- messages ----------
@@ -501,10 +506,14 @@ function selectBlank() {
 
 const hashOf = (text) => keccak256(toBytes(text));
 const policyHash = hashOf(canonicalPolicy(PLATFORM_POLICY));
-async function showPolicy(hash) {
-  // The text is shown only if it matches the fingerprint in the deal.
+// The text is used only if it matches the fingerprint in the deal.
+async function policyFor(hash) {
   const policy = hash === policyHash ? PLATFORM_POLICY : await api(`/policy/${hash}`);
   if (hashOf(canonicalPolicy(policy)) !== hash) throw new Error("This policy text does not match the deal");
+  return policy;
+}
+async function showPolicy(hash) {
+  const policy = await policyFor(hash);
   await dialog({ title: `${policy.platform} policy, version ${policy.version}`, what: `<span class="policy">${esc(policy.text)}</span>`, rows: [["Fingerprint", `<span class="mono">${esc(hash)}</span>`]], steps: [], confirm: "Done" });
   $("modal").hidden = true;
 }
@@ -664,7 +673,12 @@ async function loadDeal(id, server) {
   const missing = { ...(terms && !saved.terms && { terms }), ...(delivery && !saved.delivery && { delivery }) };
   if (server && Object.keys(missing).length) post("/details", { id, ...missing }).catch(() => {});
   if (terms || delivery) keepCopy(id, { ...(terms && { terms }), ...(delivery && { delivery }) });
-  return { id, ...chain, state: STATES[chain.state], terms, delivery };
+  const state = STATES[chain.state], byJury = chain.arbiter === juryAddress;
+  const juryCase = byJury && state === "Disputed" ? await readJury("getCase", [BigInt(id)]) : null;
+  const sent = juryCase && BigInt(juryCase.openedBy) !== 0n ? juryCase : null;
+  // A trial run tells whether the ruling is final. Before that the court refuses it.
+  const rulingReady = Boolean(sent && !sent.ruled && (await pub.simulateContract({ address: juryAddress, abi: juryAbi, functionName: "carryOutRuling", args: [BigInt(id)], account }).then(() => true, () => false)));
+  return { id, ...chain, state, terms, delivery, byJury, juryCase: sent, rulingReady };
 }
 
 const statementCache = new Map();
@@ -715,7 +729,18 @@ function guidance(d, role, ended, canRule) {
       arbiter: canRule ? `You can rule now. If you do not, either side can split the money after ${by}.` : `Wait for the seller's side. You can rule once they answer, or after <b>${esc(when(d.responseDeadline))}</b>.`,
     },
   };
+  if (d.byJury && d.state === "Disputed") return juryGuidance(d, role, ended, canRule);
   return lines[d.state]?.[role] || "";
+}
+function juryGuidance(d, role, ended, canRule) {
+  const by = `<b>${esc(when(d.deadline))}</b>`, sent = d.juryCase;
+  if (sent?.ruled) return `The jury could not decide. ${ended ? "Either side can now claim an even split." : `If nothing else is agreed, either side can claim an even split after ${by}.`}`;
+  if (d.rulingReady) return "<b>The jury has decided.</b> Carry out the ruling to settle this deal. Either side can do it.";
+  if (ended) return `The jury did not rule in time. Either side can now claim an even split.${sent ? " A late ruling still counts until someone does." : ""}`;
+  if (sent) return `This deal is with the jury. Jurors have the terms, both statements and the proof. If they do not rule before ${by}, either side can claim an even split.`;
+  if (canRule) return `You can still settle this between you. If not, either side can send it to the jury before ${by}. If nobody does, the money can be split evenly.`;
+  const answerBy = `<b>${esc(when(d.responseDeadline))}</b>`;
+  return role === "seller" ? `Give your side before ${answerBy}. After that the buyer can send this to the jury without it.` : `The seller can answer until ${answerBy}. After that, or as soon as they answer, either side can send this to the jury.`;
 }
 const when = (t) => new Date(Number(t) * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -723,8 +748,9 @@ async function buildDeals(box, quiet) {
   const message = (text) => { box.innerHTML = `<div class="card"><p class="hint" style="margin:0">${text}</p></div>`; };
   if (!account) { message("Connect your wallet to see your deals."); return "none"; }
   if (!quiet) box.innerHTML = `<div class="card"><div class="skel skel-line w40"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div></div>`;
-  const [{ ids, server }, pending, block, pts] = await Promise.all([
+  const [{ ids, server }, pending, block, pts, juryFee] = await Promise.all([
     dealIds(), readEscrow("pendingWithdrawals", [account]), pub.getBlock({ blockTag: "latest" }), points,
+    juryAddress ? readJury("courtFee").catch(() => null) : null,
   ]);
   // The contract checks deadlines against the chain's clock, so the app uses the same one.
   const now = block.timestamp;
@@ -740,8 +766,8 @@ async function buildDeals(box, quiet) {
   for (const d of deals) {
     const role = d.buyer === account ? "buyer" : d.seller === account ? "seller" : "arbiter";
     const ended = now > d.deadline, canRule = d.responded || now > d.responseDeadline;
-    sig.push([d.id, d.state, d.responded, ended, canRule, Boolean(d.terms), Boolean(d.delivery)].join(":"));
-    box.append(await dealCard(d, { role, ended, canRule, pts }));
+    sig.push([d.id, d.state, d.responded, ended, canRule, Boolean(d.terms), Boolean(d.delivery), d.juryCase ? `case${d.juryCase.ruled}${d.rulingReady}` : ""].join(":"));
+    box.append(await dealCard(d, { role, ended, canRule, pts, juryFee }));
   }
   return sig.join("|");
 }
@@ -755,9 +781,10 @@ function withdrawCard(pending) {
   return w;
 }
 
-// Shows the confirmation, sends one escrow transaction and refreshes the list. `after` runs once it is confirmed.
-const sendTx = async (spec, functionName, args, { value, after } = {}) => {
-  const call = { address: cfg.escrow, abi: escrowAbi, functionName, args, value };
+// Shows the confirmation, sends one transaction and refreshes the list. `after` runs once it is confirmed.
+const ESCROW = { address: cfg.escrow, abi: escrowAbi }, JURY = { address: juryAddress, abi: juryAbi };
+const sendTx = async (spec, functionName, args, { value, after, to = ESCROW } = {}) => {
+  const call = { ...to, functionName, args, value };
   await act({ ...spec, rows: [...spec.rows, ["You sign", "A transaction from your wallet"], ["Network fee", await feeFor(call)], ["Imshubs fee", NOFEE]], steps: ["Confirm in your wallet", "Waiting for Sepolia to confirm", spec.doneStep] },
     async (step) => {
       await pub.simulateContract({ ...call, account }); // a refusal is explained before the wallet opens
@@ -771,8 +798,32 @@ const sendTx = async (spec, functionName, args, { value, after } = {}) => {
     });
 };
 
+// The jury's fee next to the size of the deal. It advises and never blocks.
+function juryShare(fee, amount) {
+  const share = feePercent(fee, amount), text = `${share < 0.1 ? "under 0.1" : share.toLocaleString(undefined, { maximumFractionDigits: 1 })}% of this deal`;
+  return share > ADVISED_FEE_PERCENT ? `${text}. <b>That is a lot for a deal this size,</b> so try to settle it between you first. The choice is yours.` : `${text}.`;
+}
+async function sendToJury(d, role, fee, note) {
+  if (fee === null) throw new Error("The court's fee could not be loaded. Try again in a moment");
+  const [{ reason, answer }, policy, jurors] = await Promise.all([statementsOf(d), d.terms?.policy ? policyFor(d.terms.policy).catch(() => null) : null, jurorCount]);
+  const evidence = caseEvidence({ chainId: cfg.chainId, escrow: cfg.escrow, deal: d, terms: d.terms, delivery: d.delivery, policy, reason, answer, note, openedBy: role });
+  const has = (label, there) => `<span class="${there ? "ok" : "bad"}">${there ? "Included" : "Missing"}</span> ${label}`;
+  await sendTx({
+    title: "Send to jury",
+    what: `${jurors ? esc(plural(jurors, "juror")) : "Jurors"} from Kleros, an independent court, will judge this deal. They are expected to be AI agents. Everything below goes to them in one step, and it is public and permanent.
+      <details class="case"><summary>Read exactly what the jury gets</summary><span class="policy">${esc(JSON.parse(evidence).description)}</span></details>`,
+    rows: [
+      ["Sent together", [has("agreed terms", d.terms), has("what the seller delivered", d.delivery), has("buyer's reason", reason), answer ? has("seller's answer", true) : "No answer from the seller", has("platform policy", policy), note ? has("your note", true) : "No extra note"].join("<br>")],
+      ...(d.terms ? [] : [["Careful", '<span class="bad">Without the agreed terms the jury may refuse to decide. If the other side has them, let them send the case.</span>']]),
+      ["Jury fee", `<b>${eth(fee)}</b>, paid by you now. It is not returned, even if you win.<small class="muted block">It is ${juryShare(fee, d.amount)}</small>`],
+      ["If someone appeals", "The other side has to pay as well, or it loses. Watch the case until it ends."],
+    ],
+    doneStep: "Sent to the jury", confirm: "Send to jury",
+  }, "openCase", [BigInt(d.id), evidence], { value: fee, to: JURY });
+}
+
 const ADVICE = { release: "release", dispute: "dispute", ask: "ask the seller for proof", wait: "wait" };
-async function dealCard(d, { role, ended, canRule, pts }) {
+async function dealCard(d, { role, ended, canRule, pts, juryFee }) {
   const id = BigInt(d.id), amount = eth(d.amount), holding = ["Funded", "Delivered", "Disputed"].includes(d.state);
   const [buyer, seller, arbiter] = await Promise.all([d.buyer, d.seller, d.arbiter].map(nameFor));
   const person = (address, known) => address === account ? "<b>You</b>" : `<span class="party">${avatarHtml(address, known?.name || "?")}${known ? `<b>${esc(known.name)}</b>${known.verified ? '<span class="chip good">ENS verified</span>' : ""}` : `<span class="mono">${esc(short(address))}</span>`}</span>`;
@@ -791,7 +842,7 @@ async function dealCard(d, { role, ended, canRule, pts }) {
     ${d.terms?.replaces ? `<dt>Replaces</dt><dd>Deal #${esc(d.terms.replaces)}</dd>` : ""}
     <dt>Amount</dt><dd>${holding ? `<b>${amount}</b> held in escrow. <a href="${scan("address", esc(cfg.escrow))}" target="_blank" rel="noopener">Verify on Etherscan</a>` : amount}</dd>
     <dt>Buyer</dt><dd>${person(d.buyer, buyer)}</dd><dt>Seller</dt><dd>${person(d.seller, seller)}</dd>
-    <dt>Arbiter</dt><dd>${person(d.arbiter, arbiter)}<small class="muted block">Rules only if the buyer disputes the delivery.</small></dd>
+    <dt>Arbiter</dt><dd>${d.byJury ? `<b>Kleros jury</b><small class="muted block">Rules only if the buyer disputes the delivery and one of you sends it the case. Whoever sends it pays the fee${juryFee === null ? ", which could not be loaded right now." : `: ${eth(juryFee)}, ${juryShare(juryFee, d.amount)}`}</small>` : `${person(d.arbiter, arbiter)}<small class="muted block">Rules only if the buyer disputes the delivery.</small>`}</dd>
     ${BigInt(d.deliveryHash) !== 0n ? `<dt>Seller reports</dt><dd>${d.delivery ? `${esc(d.delivery.quantity)} x ${esc(d.delivery.item)}${d.delivery.fileHash ? `<small class="muted block">File fingerprint <span class="mono">${esc(short(d.delivery.fileHash))}</span></small>` : ""}${d.delivery.note ? `<span class="term"><i>Proof given</i>${esc(d.delivery.note)}</span>` : ""}` : "Marked as delivered. The details are not available right now."}</dd>` : ""}</dl>
     ${said ? `<div class="statements"><div><b>Buyer says</b><p>${esc(said.reason || "No reason given.")}</p></div><div><b>Seller says</b><p>${esc(said.answer || (d.responded ? "Answer could not be loaded." : "No answer yet."))}</p></div></div>` : ""}
     ${advice ? `<div class="agent"><b>Buyer agent check</b><p>Suggests: <b class="${advice.action === "release" ? "ok" : "bad"}">${esc(ADVICE[advice.action])}</b>, because ${esc(advice.reasons.join("; "))}.</p><small class="hint">It only compares the terms with what the seller typed. It cannot see what you received, so check before you decide.</small></div>` : ""}
@@ -856,10 +907,10 @@ async function dealCard(d, { role, ended, canRule, pts }) {
       title: "Release payment to the seller", what: `Pays the seller from the escrow and records a completed deal. Both of you gain reputation${gain}. This cannot be undone.`,
       rows: [["Amount moved", `<b>${amount}</b> to the seller`]], doneStep: "Released" }, "release", [id]));
     if (d.state === "Delivered" && !ended) {
-      const f = field(`<label>Something wrong? Tell the arbiter what happened<textarea rows="2" maxlength="${STATEMENT_LIMIT}" placeholder="e.g. Only 2 of the 4 reports arrived"></textarea></label>`);
+      const f = field(`<label>Something wrong? Say what happened<textarea rows="2" maxlength="${STATEMENT_LIMIT}" placeholder="e.g. Only 2 of the 4 reports arrived"></textarea></label>`);
       add("Dispute", "alt", async () => {
         const reason = need(f, "Write what is wrong with the delivery first");
-        await sendTx({ title: "Dispute this delivery", what: `Freezes the money and asks the arbiter to rule after hearing the seller. The winner gains reputation${win} and the loser loses some${loss}. What you wrote is public and permanent.`,
+        await sendTx({ title: "Dispute this delivery", what: `Freezes the money ${d.byJury ? "and lets the seller answer. After that, either of you can send the case to the jury" : "and asks the arbiter to rule after hearing the seller"}. The winner gains reputation${win} and the loser loses some${loss}. What you wrote is public and permanent.`,
           rows: [["You say", esc(reason)], ["Funds", "Stay in the escrow until settled"]], doneStep: "Dispute raised" }, "raiseDispute", [id, reason]);
       });
     }
@@ -874,13 +925,23 @@ async function dealCard(d, { role, ended, canRule, pts }) {
       const f = field(`<label>Your side of the story<textarea rows="2" maxlength="${STATEMENT_LIMIT}" placeholder="e.g. All 4 reports were sent by email on Monday"></textarea></label>`);
       add("Send my answer", "", async () => {
         const statement = need(f, "Write your answer first");
-        await sendTx({ title: "Answer the dispute", what: "Sends your side to the arbiter. You can answer once. What you write is public and permanent.", rows: [["You say", esc(statement)]], doneStep: "Answer sent" }, "answerDispute", [id, statement]);
+        await sendTx({ title: "Answer the dispute", what: "Records your side for whoever judges this. You can answer once. What you write is public and permanent.", rows: [["You say", esc(statement)]], doneStep: "Answer sent" }, "answerDispute", [id, statement]);
       });
     }
     add("Refund buyer", "alt", () => sendTx({
       title: "Refund the buyer", what: "Returns the full amount to the buyer and closes the deal. Nobody's record changes. This cannot be undone.",
       rows: [["Amount returned", `<b>${amount}</b> to the buyer`]], doneStep: "Refunded" }, "refund", [id]));
   }
+
+  // Either side sends the dispute to the jury
+  if (role !== "arbiter" && d.byJury && d.state === "Disputed" && canRule && !ended && !d.juryCase) {
+    const f = field(`<label>Anything else the jury should see<textarea rows="2" maxlength="${LIMITS.caseNote}" placeholder="e.g. a link to the files. Leave empty if there is nothing to add"></textarea></label><small class="hint">The terms, both statements and the delivery details are added for you. Jurors may ignore anything sent later.</small>`);
+    add("Send to jury", "", () => sendToJury(d, role, juryFee, f.querySelector("textarea").value.trim()));
+  }
+
+  if (role !== "arbiter" && d.rulingReady) add("Carry out the ruling", "", () => sendTx({
+    title: "Carry out the ruling", what: `Settles the deal the way the jury decided and records it: the winner gains reputation${win} and the other side loses some${loss}. If the jury could not decide, the money stays in the escrow until it can be split.`,
+    rows: [["Funds", `<b>${amount}</b> to the side the jury chose`]], doneStep: "Ruling carried out" }, "carryOutRuling", [id], { to: JURY }));
 
   // Arbiter rules
   if (role === "arbiter" && d.state === "Disputed" && canRule) for (const [who, address] of [["buyer", d.buyer], ["seller", d.seller]]) {
@@ -889,7 +950,7 @@ async function dealCard(d, { role, ended, canRule, pts }) {
       rows: [["Amount moved", `<b>${amount}</b> to the ${who}`]], doneStep: `Ruled for the ${who}` }, "resolveDispute", [id, address]));
   }
   if (role !== "arbiter" && d.state === "Disputed" && ended) add("Claim even split", "", () => sendTx({
-    title: "Claim the even split", what: `The arbiter did not rule in time, so the contract splits the money in half between you and the ${other}. Nobody's record changes.`,
+    title: "Claim the even split", what: `${d.byJury ? "There is no ruling and the time is over" : "The arbiter did not rule in time"}, so the contract splits the money in half between you and the ${other}. Nobody's record changes.`,
     rows: [["Funds", `<b>${amount}</b> split between buyer and seller`]], doneStep: "Split claimed" }, "claimExpiredDispute", [id]));
 
   if (d.terms) add("Save a copy", "alt quiet", async () => saveCopyFile(d));

@@ -1,7 +1,7 @@
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-toolbox/network-helpers";
 import jury from "../deployments/jury.json";
-import { deployJury, deployProtocol, startDeal, newRef } from "./lib/protocol";
+import { deployJury, deployProtocol, newRef, practiceKleros, startDeal } from "./lib/protocol";
 
 // Practice for the jury: five disputes on a local chain, with a stand-in court where we give the
 // rulings. Prints what each side gets. Run: npm run jury:practice
@@ -14,7 +14,7 @@ async function main() {
   const [owner, platform, buyer, seller, anyone] = await ethers.getSigners();
   const { reputation, escrow } = await deployProtocol(owner.address, jury.resolutionWindowSeconds);
   const court = await ethers.deployContract("PracticeCourt", [FEE]);
-  const arbiter = await deployJury(escrow, await court.getAddress(), await court.getAddress(), "31337");
+  const arbiter = await deployJury(escrow, await practiceKleros(court));
   await reputation.approvePlatform(platform.address, "Practice platform", await arbiter.getAddress());
   console.log(`Practice court ready. ${jury.jurors} jurors, fee ${eth(FEE)} a case, ${jury.resolutionWindowSeconds / 86400} days to rule.`);
 
@@ -31,7 +31,7 @@ async function main() {
     console.log(`  buyer:  "${complaint}"`);
     if (answer) { await escrow.connect(seller).answerDispute(id, answer); console.log(`  seller: "${answer}"`); }
     else { await time.increaseTo((await escrow.getDeal(id)).responseDeadline + 1n); console.log("  seller: did not answer in time"); }
-    await arbiter.connect(buyer).openCase(id, { value: await arbiter.courtFee() });
+    await arbiter.connect(buyer).openCase(id, "", { value: await arbiter.courtFee() });
     return { id, caseId: (await arbiter.getCase(id)).disputeId };
   }
   async function rule(caseId: bigint, votes: number[]) {

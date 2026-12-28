@@ -50,10 +50,10 @@ with sync_playwright() as p:
     # One context, so each person's browser copy of a deal is kept between reloads.
     page = new_page(browser)
     if SHOTS: os.makedirs("/tmp/shots", exist_ok=True)
-    def shot(name, target=None):
+    def shot(name, target=None, whole=True):
         if not SHOTS: return
         target = target or page
-        target.wait_for_timeout(300); target.screenshot(path=f"/tmp/shots/{name}.png", full_page=True)
+        target.wait_for_timeout(300); target.screenshot(path=f"/tmp/shots/{name}.png", full_page=whole)
 
     def confirm():
         page.wait_for_selector("#modal:not([hidden]) #modal-confirm:not([hidden])")
@@ -163,17 +163,40 @@ with sync_playwright() as p:
     page.wait_for_selector(f"#deal-list [data-deal='{old}'] .tag:text-is('Cancelled')"); page.wait_for_selector(f"{NEWEST} dd:text-is('Deal #{old}')"); ok("changed terms opened a new deal and cancelled the old one")
     deals_as(SELLER); step("Accept deal"); tag("Waiting for payment"); deals_as(BUYER); step("Fund 0.004 ETH into escrow"); tag("Waiting for delivery"); ok("and it carries on as usual")
 
-    # ---------- 5. the server goes down ----------
+    # ---------- 5. a platform whose arbiter is a jury ----------
+    def server(path): urllib.request.urlopen(SERVER + path).read()
+    def jury_dispute(item):
+        fund(item); deals_as(BUYER); page.wait_for_selector(f"{NEWEST} dd:has-text('Kleros jury')"); page.wait_for_selector(f"{NEWEST} dd:has-text('16.2% of this deal')")
+        deliver(); deals_as(BUYER); page.fill(f"{NEWEST} textarea", "The logo is red, not blue"); step("Dispute"); tag("In dispute")
+    server("/__jury"); jury_dispute("Blue logo"); ok("a jury deal shows the fee, its share of the deal, and that the choice is theirs")
+    assert page.locator("button:text-is('Send to jury')").count() == 0; ok("the case waits for the seller's side")
+    deals_as(SELLER); page.fill(f"{NEWEST} textarea", "The terms never said blue"); step("Send my answer"); page.wait_for_selector(f"{NEWEST} button:text-is('Send to jury')")
+    deals_as(BUYER); shot("19-jury-ready"); page.fill(f"{NEWEST} textarea", "See https://example.com/logo <b>x</b>"); press("Send to jury")
+    page.wait_for_selector("#modal:not([hidden]) #m-rows:has-text('0.00081 ETH')"); assert page.locator("#m-rows .bad:text-is('Missing')").count() == 0
+    assert "3 jurors" in page.inner_text("#m-what"); shot("20-jury-confirm", None, False)
+    page.click("#modal .case summary"); page.wait_for_selector("#modal .case .policy:has-text('The terms never said blue')"); assert page.locator("#modal .case b").count() == 0; shot("21-jury-evidence", None, False)
+    page.set_viewport_size({"width": 390, "height": 844}); shot("phone-jury", None, False)
+    for box in ("document.documentElement", "document.querySelector('#modal > *')"): assert page.evaluate(f"{box}.scrollWidth - {box}.clientWidth") <= 0, "the jury dialog is too wide on a phone"
+    page.set_viewport_size({"width": 1280, "height": 900})
+    ok(confirm()); page.wait_for_selector(f"{NEWEST} .guide:has-text('with the jury')"); assert page.locator(f"{NEWEST} button:text-is('Send to jury')").count() == 0; shot("22-with-jury")
+    deals_as(SELLER); page.wait_for_selector(f"{NEWEST} .guide:has-text('with the jury')"); ok("both sides see that the case is with the jury")
+    server("/__rule/0/1"); deals_as(BUYER); page.wait_for_selector(f"{NEWEST} .guide:has-text('The jury has decided')"); shot("23-jury-decided"); step("Carry out the ruling"); tag("Resolved"); ok("the jury decided and the buyer carried out the ruling")
+    jury_dispute("Red logo"); later(2 * DAY); deals_as(BUYER); step("Send to jury"); server("/__rule/1/0"); deals_as(SELLER); step("Carry out the ruling"); deals_as(BUYER)
+    page.wait_for_selector(f"{NEWEST} .guide:has-text('could not decide')"); assert page.locator(f"{NEWEST} button:text-is('Claim even split')").count() == 0
+    later(4 * DAY); deals_as(BUYER); step("Claim even split"); tag("Resolved"); ok("a silent seller cannot block the jury, and no decision ends in an even split")
+    server("/__person"); fund("Back to a person"); deals_as(BUYER); assert page.locator(f"{NEWEST} dd:has-text('Kleros jury')").count() == 0; ok("a deal with a person as arbiter looks as before")
+
+    # ---------- 6. the server goes down ----------
     fund("Server down job"); before = list(errors)
     urllib.request.urlopen(SERVER + "/__down").read()
     deals_as(BUYER); page.wait_for_selector("text=The Imshubs server is not answering"); page.wait_for_selector("text=Server down job"); shot("11-server-down")
     step("Release anyway"); tag("Completed"); ok("server down: deals read from the chain, terms from this browser, payment released")
     urllib.request.urlopen(SERVER + "/__up").read(); errors[:] = before; deals_as(BUYER)
 
-    # ---------- 6. profile, developers, wallet ----------
+    # ---------- 7. profile, developers, wallet ----------
     page.click("nav [data-tab=discover]"); page.fill("#q", SELLER); page.click("#search button"); page.wait_for_selector("#card .timeline li")
     record = page.inner_text("#card dl.record").replace("\n", " "); shot("12-profile"); ok("seller record: " + record)
-    assert "Not delivered 1" in " ".join(record.split()) and "Disputes lost 1" in " ".join(record.split())
+    assert "Not delivered 1" in " ".join(record.split()) and "Disputes lost 2" in " ".join(record.split())
     page.fill("#q", "nobodyhasthisname"); page.click("#search button"); page.wait_for_selector("text=No member name contains"); ok("search with no match is explained")
     page.click("nav [data-tab=build]"); shot("13-developers")
     # A wallet that never answers must not trap the person in the dialog.
@@ -195,7 +218,7 @@ with sync_playwright() as p:
     home.wait_for_selector("#hero-card:not([hidden]):has-text('tunde')"); home.wait_for_selector("#directory .member .score >> nth=1"); shot("18-home-members", home)
     assert home.locator("#hero-card .avatar.drawn svg").count() == 1; home.close(); ok("home shows the chosen member and its avatar")
 
-    # ---------- 7. see it move: no wallet, one record, two platforms ----------
+    # ---------- 8. see it move: no wallet, one record, two platforms ----------
     move = new_page(browser); assert move.is_visible("#see-it-move"); move.click("#see-it-move"); move.wait_for_url("**/move.html")
     move.click("#site-b [data-connect]"); move.wait_for_selector("#site-b .locked:has-text('Needs 1 completed job')"); ok("a new visitor is unknown to Platform B, and its bigger job is locked")
     move.evaluate("localStorage.clear()"); move.reload(); move.wait_for_selector("#site-a [data-connect]:not([disabled])")
@@ -207,7 +230,7 @@ with sync_playwright() as p:
     move.reload(); move.wait_for_selector("#ledger .timeline li >> nth=1"); ok("the record is still there after a reload")
     move.click("#restart"); move.wait_for_selector("#ledger .hint:has-text('Empty')"); ok("a visitor can start again with a new wallet"); move.close()
 
-    # ---------- 8. phone: nothing may run off the side of the screen ----------
+    # ---------- 9. phone: nothing may run off the side of the screen ----------
     phone = new_page(browser, 390, 844, SELLER); phone.click("#connect"); phone.wait_for_function("document.getElementById('connect').textContent.includes('tunde')")
     # Phones differ in font width, so this is checked with a wide font too.
     phone.add_style_tag(content="body, button { font-family: 'DejaVu Sans', Verdana, sans-serif !important; }") if not SHOTS else None

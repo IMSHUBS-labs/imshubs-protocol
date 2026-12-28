@@ -6,7 +6,7 @@
 const text = (v) => String(v ?? "").trim();
 
 // The longest each written part can be.
-export const LIMITS = { item: 120, doneWhen: 500, proof: 300, note: 300 };
+export const LIMITS = { item: 120, doneWhen: 500, proof: 300, note: 300, caseNote: 500 };
 
 // `offeredBy` says who wrote the offer. `policy` is the fingerprint of the platform policy both
 // sides accept. `replaces` is the number of an earlier deal these terms change.

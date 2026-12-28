@@ -7,9 +7,9 @@ A platform can name a [Kleros](https://kleros.io) jury as its arbiter. `KlerosAr
 ## What happens in a dispute
 
 1. The buyer disputes, and the seller answers or runs out of time.
-2. Either side calls `openCase` and pays the court fee. The fee is not returned, whoever wins.
-3. Both sides give evidence through Kleros's evidence contract. Jurors vote. Either side can appeal inside Kleros.
-4. When the ruling is final, anyone can execute it. `Escrow` pays the winner and records the result.
+2. Either side presses **Send to jury** (`openCase`) and pays the court fee. The fee is not returned, whoever wins. The agreed terms, the delivery details, both statements and the platform policy go in the same transaction, so they cannot miss the evidence period.
+3. Jurors vote. Either side can appeal inside Kleros.
+4. When the ruling is final, anyone can press **Carry out the ruling** (`carryOutRuling`). `Escrow` pays the winner and records the result.
 
 | Case | Result |
 |---|---|
@@ -17,7 +17,13 @@ A platform can name a [Kleros](https://kleros.io) jury as its arbiter. `KlerosAr
 | The two sides settle first | The ruling is noted and changes nothing |
 | Nobody pays the fee | Same as no decision |
 | The ruling comes after the time limit | It still applies, unless someone has already split the money |
-| Executing the ruling fails | Nothing is lost. Anyone can execute it again |
+| Carrying out the ruling fails | Nothing is lost. Anyone can do it again |
+
+**Use `carryOutRuling`, not the court's own `executeRuling`.** The court hides a ruling that failed to run. A wallet that estimates gas for `executeRuling` can therefore send too little and see a success that settled nothing. `carryOutRuling` reverts instead, so wallets estimate correctly. It also repairs a failed try.
+
+## The fee is advice, not a limit
+
+The app shows the fee and its share of the deal before anyone agrees or pays. Above 2% (`ADVISED_FEE_PERCENT` in `app/jury.js`) it suggests settling first. It never blocks the choice.
 
 ## Try it
 
@@ -42,7 +48,7 @@ These come from the settings files in the Kleros repository, read on 23 December
 
 In the Agentic Commerce Court:
 
-- **Evidence closes 15 minutes after a case opens** (45 minutes on Arbitrum One). Later evidence may be ignored unless it was already public. The dispute reason and the seller's answer are already on-chain by then. The full terms are not, because `Escrow` keeps only their fingerprint, so they must be sent as soon as the case opens.
+- **Evidence closes 15 minutes after a case opens** (45 minutes on Arbitrum One). Later evidence may be ignored unless it was already public. The dispute reason and the seller's answer are already on-chain by then. The full terms are not, because `Escrow` keeps only their fingerprint, so the app sends them with the case.
 - **A ruling can be appealed for 36 hours.** The losing side has the first 18 hours.
 - **If one side pays for an appeal and the other does not, the side that paid wins.** The winner of the first round has to watch for an appeal.
 - **The first appeal** has 7 jurors in the same court. **The second** moves to the Commerce Court, costs at least 0.27 ETH and is longer than the 14 day limit.
@@ -58,5 +64,8 @@ In the Agentic Commerce Court:
 - A slow jury can lose to the clock. The side that expects to lose can split the money as soon as the time limit passes.
 - Opening a case close to the time limit wastes the fee, because the jury will not finish in time.
 - A jury is not worth its fee on very small deals.
-- The app does not have a button for this yet.
+- The app shows the jury buttons only when `app/config.json` has a `jury` address. The app itself works only on Ethereum Sepolia, and Kleros's test court is on Arbitrum Sepolia, so a public test also needs the app to support that network.
+- The app does not warn about appeals yet. Both sides have to watch the case in Kleros.
+- Files are not sent, only their fingerprints and any link the sides add.
+- Kleros shows the connector as the sender of the evidence. The text says which side sent it.
 - Evidence is public.

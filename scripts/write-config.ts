@@ -8,7 +8,7 @@ import * as path from "path";
 const root = path.join(__dirname, "..");
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
 const d = read("deployments/sepolia.json");
-const { ensUniversalResolver: _old, practice: _practice, ...current } = read("app/config.json");
+const { ensUniversalResolver: _old, practice: _practice, jury: _jury, ...current } = read("app/config.json");
 const resolver = process.env.ENS_UNIVERSAL_RESOLVER;
 
 const config = {
@@ -21,6 +21,7 @@ const config = {
   escrow: d.escrow,
   deployBlock: d.deployBlock,
   ...(d.practice && { practice: { reputation: d.practice, deployBlock: d.practiceBlock } }),
+  ...(d.juryArbiter && { jury: d.juryArbiter }),
   demoMembers: read("deployments/sepolia-seeds.json").map((m: { name: string }) => `${m.name}.${current.ensParent}`),
 };
 fs.writeFileSync(path.join(root, "app/config.json"), JSON.stringify(config, null, 2) + "\n");
